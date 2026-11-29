@@ -75,7 +75,7 @@ bridges that one hop. A moving node must not act like a normal repeater, so:
   "DM accepted @[Alice] mch:a:<8 hex of Alice's key>:<64 hex>". Keep this
   format identical to the app's; no adverts are involved.
   `ui-kiss/KissText.h` (shared with ui-deck) reads the app's other text
-  conventions: reactions (`r:HHHH:II`, MeshCore One's `emoji@[author]\nhash`),
+  conventions: reactions (`r:HHHH:II`, MeshCore One's `@[author]emoji\nhash`, and its pre-1.4.1 `emoji@[author]\nhash`),
   matched to their message exactly as the app's ReactionRouting does, and
   replies (`> Sender: quote` then a newline). Both show as "[first words] ...".
   Its emoji list is the app's `Reactions.ALL`, in wire order: append only.
