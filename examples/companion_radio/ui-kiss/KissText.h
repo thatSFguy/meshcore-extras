@@ -284,7 +284,7 @@ static bool kissParseReaction(const char* text, KissReaction* r) {
     return true;
   }
 
-  // <emoji>[@[author]]\n<8 Crockford characters>
+  // MeshCore One: <emoji>[@[author]] or (1.4.1+) @[author]<emoji>, then \n<8 Crockford characters>
   const char* nl = (const char*)memchr(text, '\n', len);
   if (nl == NULL || nl == text) return false;
   const char* h = nl + 1;
@@ -302,7 +302,23 @@ static bool kissParseReaction(const char* text, KissReaction* r) {
   const char* e_end = nl;
   while (e_end > e && (e_end[-1] == ' ' || e_end[-1] == '\r' || e_end[-1] == '\t')) e_end--;
   const char* marker = NULL;
-  for (const char* p = e; p + 1 < e_end; p++) if (p[0] == '@' && p[1] == '[') { marker = p; break; }
+  if (e_end - e > 2 && e[0] == '@' && e[1] == '[') {
+    // MeshCore One 1.4.1+: @[author]<emoji>. The emoji has no ']', so the last one ends the name.
+    const char* close = NULL;
+    for (const char* p = e + 2; p < e_end; p++) if (*p == ']') close = p;
+    if (close == NULL) return false;
+    int alen = close - (e + 2);
+    if (alen <= 0 || alen >= (int)sizeof(r->author)) return false;
+    memcpy(r->author, e + 2, alen);
+    r->author[alen] = 0;
+    bool blank = true;
+    for (char* p = r->author; *p; p++) if (*p != ' ') blank = false;
+    if (blank) return false;
+    e = close + 1;
+    while (e < e_end && *e == ' ') e++;
+  } else {
+    for (const char* p = e; p + 1 < e_end; p++) if (p[0] == '@' && p[1] == '[') { marker = p; break; }
+  }
   if (marker) {
     if (e_end[-1] != ']') return false;
     int alen = (e_end - 1) - (marker + 2);
