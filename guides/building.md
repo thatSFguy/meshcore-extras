@@ -54,7 +54,7 @@ The project website does everything over USB, with no tools to install:
 
 | Page | What it does |
 |---|---|
-| [**Install firmware**](https://thatsfguy.github.io/meshcore-extras/program.html) | Pick Personal Relay or K.I.S.S. Messenger and your board. ESP32 boards flash straight from the browser; nRF52 (RAK4631, T1000-E, …) and RP2040 boards get a `.uf2` to drag onto the board's USB drive; STM32 boards get a `.hex`. |
+| [**Install firmware**](https://thatsfguy.github.io/meshcore-extras/program.html) | Pick Personal Relay or K.I.S.S. Messenger and your board. ESP32 boards flash straight from the browser. nRF52 boards (RAK4631, T1000-E, …) do too: enter DFU mode, optionally erase, then install the OTA `.zip`; a `.uf2` to drag onto the board's USB drive is offered as well. RP2040 boards get a `.uf2`; STM32 boards get a `.hex`. |
 | [**Configure relay**](https://thatsfguy.github.io/meshcore-extras/relay.html) | Owners, group channels, echo suppression, home detection, options, name, admin password and radio (with presets), plus a command console. |
 | [**Configure K.I.S.S.**](https://thatsfguy.github.io/meshcore-extras/kiss.html) | Name, radio (with presets), channels, including creating or joining a private channel. Also sets the device clock from your computer. |
 

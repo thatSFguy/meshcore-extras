@@ -4,6 +4,7 @@
 Scans a directory of firmware files named like the build outputs
   <env>-<version>-merged.bin   ESP32 full image (browser install)
   <env>-<version>.uf2          nRF52 / RP2040 (drag and drop)
+  <env>-<version>.zip          nRF52 OTA package (browser install over serial DFU)
   <env>-<version>.hex / .bin   STM32
 for personal relay and K.I.S.S. Messenger envs, and writes:
   index.json                   list read by program.js
@@ -19,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 KINDS = {"personal_relay": ("relay", "Personal Relay"), "kiss_messenger": ("kiss", "K.I.S.S. Messenger")}
-NAME_RE = re.compile(r"^(?P<env>.+?_(?P<kind>personal_relay|kiss_messenger))-(?P<ver>.+?)(?P<merged>-merged)?\.(?P<ext>bin|uf2|hex)$")
+NAME_RE = re.compile(r"^(?P<env>.+?_(?P<kind>personal_relay|kiss_messenger))-(?P<ver>.+?)(?P<merged>-merged)?\.(?P<ext>bin|uf2|hex|zip)$")
 
 # ESP image header chip_id -> ESP Web Tools chipFamily
 ESP_CHIPS = {0: "ESP32", 2: "ESP32-S2", 5: "ESP32-C3", 9: "ESP32-S3", 12: "ESP32-C2", 13: "ESP32-C6", 16: "ESP32-H2"}

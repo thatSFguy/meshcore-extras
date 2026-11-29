@@ -52,7 +52,7 @@ jobs:
           fi
           echo "Using $TAG"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D site/firmware \
-            -p '*_personal_relay-*-merged.bin' -p '*_personal_relay-*.uf2' -p '*_personal_relay-*.hex'
+            -p '*_personal_relay-*-merged.bin' -p '*_personal_relay-*.uf2' -p '*_personal_relay-*.zip' -p '*_personal_relay-*.hex'
 
       - name: Index firmware
         run: python3 tools/build_site_manifest.py site/firmware
