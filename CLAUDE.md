@@ -110,11 +110,14 @@ bridges that one hop. A moving node must not act like a normal repeater, so:
 ## Website (`site/`)
 
 Static GitHub Pages site, no build step: `index.html` (landing), `program.html`
-(install: ESP Web Tools for ESP32, .uf2/.hex downloads otherwise),
+(install: ESP Web Tools for ESP32; nRF52 enter DFU mode / erase / install the
+OTA .zip over Web Serial with `site/assets/flasher/` (MeshCore flasher's
+`dfu.js` + erase firmware, see its README), .uf2 as fallback; .uf2/.hex
+downloads otherwise),
 `relay.html` (relay USB text CLI over Web Serial), `kiss.html` (companion
 binary protocol over Web Serial). Desktop Chrome/Edge only for USB.
 `.github/workflows/github-pages.yml` (manual) builds the K.I.S.S. firmware,
-downloads the newest published personal-relay release, and runs
+downloads the newest published personal-relay release (.bin/.uf2/.zip/.hex), and runs
 `tools/build_site_manifest.py` to index `site/firmware/` (chip family read from
 the ESP image header, nRF52/RP2040 from the UF2 family ID). If relay or
 companion CLI/protocol replies change, update the parsers in `site/assets/`.

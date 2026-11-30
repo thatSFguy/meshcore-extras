@@ -47,10 +47,10 @@ Phones and Firefox or Safari can still download the firmware files.
 
 1. **Install:** open the
    [install page](https://thatsfguy.github.io/meshcore-extras/program.html),
-   pick the firmware and your board, and flash it. ESP32 boards flash straight
-   from the browser; nRF52 and RP2040 boards get a `.uf2` to drag onto the
-   board's USB drive; STM32 boards get a `.hex`. When updating, leave *Erase
-   device* unticked to keep your settings.
+   pick the firmware and your board, and flash it. ESP32 and nRF52 boards
+   flash straight from the browser (nRF52 also gets a `.uf2` to drag onto the
+   board's USB drive); RP2040 boards get a `.uf2`; STM32 boards get a `.hex`.
+   When updating, don't erase, to keep your settings.
 2. **Set it up:**
    - **K.I.S.S. on a T-Deck:** on first start, pick your region and a name on
      the device itself.
