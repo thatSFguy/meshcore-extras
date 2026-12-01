@@ -4,6 +4,7 @@
 
 import { Companion, PUSH, ADV_TYPE, TXT_TYPE, hasBluetooth, hex, parseLogin, parseBinaryResponse } from "./companion.js";
 import * as N from "./neighbours.js";
+import * as P from "./passive.js";
 import { hasSerial, toast } from "./serial.js";
 import * as T from "./meshtext.js";
 import { SOUNDS, play, unlock } from "./sounds.js";
@@ -39,6 +40,7 @@ const pendingLogins = new Map(); // 6-byte key prefix (hex) -> { resolve, reject
 const pendingReqs = new Map();   // binary request tag (hex) -> { resolve, reject, timer }
 let nbrTables = {};              // repeater key -> { at, total, entries }: mesh facts, shared by every radio
 const fetching = new Set();      // repeater keys with a neighbour fetch running
+let passive = P.empty();         // link evidence from the RX log, per radio (see passive.js)
 
 // Conversation keys: "c:<channel secret hex>" or "d:<first 6 bytes of the contact's key, hex>"
 const chanConv = (c) => "c:" + c.secret;
@@ -100,6 +102,7 @@ async function loadDevice(device) {
   self = store.get(`${dev}:self`, null);
   mutes = Object.assign({ convs: [], people: [] }, store.get(`${dev}:mutes`, {}));
   nbrTables = store.get("nbrs", {});
+  passive = P.prune(Object.assign(P.empty(), store.get(`${dev}:passive`, {})));
   // rooms keep a sign-in on their side (their ACL), so it outlives a refresh
   roomSessions.clear();
   for (const [k, v] of Object.entries(store.get(`${dev}:rooms`, {}))) roomSessions.set(k, v);
@@ -378,7 +381,7 @@ comp.onPush = (f) => {
   switch (f[0]) {
     case PUSH.MSG_WAITING: drain(); break;
     case PUSH.SEND_CONFIRMED: onAck(hex(f.subarray(1, 5))); break;
-    case PUSH.LOG_RX_DATA: onRxLog(f.subarray(3)); break;
+    case PUSH.LOG_RX_DATA: onRxLog(f); break;
     case PUSH.LOGIN_SUCCESS: case PUSH.LOGIN_FAIL: onLogin(parseLogin(f)); break;
     case PUSH.BINARY_RESPONSE: onBinaryResponse(parseBinaryResponse(f)); break;
     case PUSH.ADVERT: case PUSH.NEW_ADVERT: case PUSH.PATH_UPDATED: case PUSH.CONTACT_DELETED:
@@ -598,10 +601,13 @@ function noteSent(msg, pubKey) {
   recentSent.push({ msg, at: now, conv: msg.conv, pubKey });
 }
 
-async function onRxLog(raw) {
-  if (!recentSent.length || !self) return;
-  const pkt = R.parseRaw(raw);
-  if (!pkt || (pkt.flood && !pkt.path.length)) return;
+async function onRxLog(f) {
+  if (!self) return;
+  const pkt = R.parseRaw(f.subarray(3));
+  if (!pkt) return;
+  P.observe(passive, pkt, ((f[1] << 24) >> 24) / 4, (f[2] << 24) >> 24, self.pubKey);
+  passiveChanged();
+  if (!recentSent.length || (pkt.flood && !pkt.path.length)) return;
   const now = Date.now();
   if (pkt.type === R.PAYLOAD_GRP_TXT && pkt.payload.length > 3) {
     const ours = recentSent.filter((s) => isChannelConv(s.conv) && now - s.at <= R.MAX_ECHO_LAG_MS);
@@ -611,7 +617,10 @@ async function onRxLog(raw) {
       const g = await R.decryptGroup(secret, pkt.payload.subarray(1));
       if (!g) continue;
       const hit = ours.find((s) => s.conv === conv && s.msg.ts === g.ts && `${self.name}: ${s.msg.text}` === g.text);
-      if (hit) creditRepeat(hit.msg, R.relaysOf(pkt));
+      if (hit) {
+        creditRepeat(hit.msg, R.relaysOf(pkt));
+        P.heardMe(passive, self.pubKey, pkt.path[0]);   // the first hop heard us
+      }
       return;
     }
   } else if (pkt.type === R.PAYLOAD_TXT_MSG && pkt.payload.length > 2) {
@@ -620,7 +629,11 @@ async function onRxLog(raw) {
     const hit = R.creditDirect(dms, pkt.payload[0], now);
     if (!hit) return;
     const contact = contacts.find((c) => c.pubKey === hit.pubKey);
-    creditRepeat(hit.msg, R.relaysOf(pkt, contact?.outPath));
+    const relays = R.relaysOf(pkt, contact?.outPath);
+    creditRepeat(hit.msg, relays);
+    // the first hop heard us: path[0] of a flood, or the route's first hop of a direct packet
+    const first = pkt.flood ? pkt.path[0] : relays[0] && contact?.outPath?.[0] === relays[0] ? relays[0] : null;
+    if (first) P.heardMe(passive, self.pubKey, first);
   }
 }
 
@@ -895,13 +908,14 @@ function renderNodes() {
   fl.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { nodeFilter = +b.dataset.f; renderNodes(); if (tab === "map") updateMap(); }));
 
   let html = "";
+  const inb = self ? P.inboundByNode(passive, passiveResolver()) : new Map();
   for (const [t, label] of TYPE_GROUPS) {
     const g = shown.filter((c) => c.type === t).sort((a, b) => (b.lastAdvert || 0) - (a.lastAdvert || 0));
     if (!g.length) continue;
     html += `<h3>${label}</h3>` + g.map((c) => `<button class="item" data-node="${c.pubKey}" aria-current="${openNode === c.pubKey}">
       ${nodeAvatar(c)}
       <span class="grow"><div class="name">${esc(c.name || c.pubKey.substring(0, 8))}</div>
-        <div class="prev">${hopsText(c)} · heard ${ago(c.lastAdvert)}${hasLoc(c) ? " · 📍" : ""}</div></span>
+        <div class="prev">${hopsText(c)} · heard ${ago(c.lastAdvert)}${inb.get(c.pubKey) ? ` · you hear it ${N.snrText(inb.get(c.pubKey).avg)}` : ""}${hasLoc(c) ? " · 📍" : ""}</div></span>
     </button>`).join("");
   }
   if (!html) html = `<div class="hint muted small" style="padding-top:12px">${!dev ? "Connect to see nodes." : tab === "map" ? "No nodes with a location." : "No nodes yet. They are added when their adverts are heard."}</div>`;
@@ -946,6 +960,7 @@ function showNode(pubKey) {
         <button id="node-copy">Copy key</button>
       </div>
       ${isRep ? neighboursHtml(c) : ""}
+      ${passiveHtml(c)}
       ${isRep || isRoom ? cliHtml(c, role) : ""}
     </div>`;
   $("#node-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); });
@@ -1073,6 +1088,54 @@ async function fetchNeighbours(c) {
   }
 }
 
+// ---------------------------------------------------------------- passive link evidence
+
+let passiveSaveTimer = null, passiveDrawTimer = null;
+function passiveChanged() {
+  if (!passiveSaveTimer) passiveSaveTimer = setTimeout(() => { passiveSaveTimer = null; store.set(`${dev}:passive`, passive); }, 5000);
+  if (!passiveDrawTimer) passiveDrawTimer = setTimeout(() => {
+    passiveDrawTimer = null;
+    const sec = $("#passive-section");
+    if (sec && openNode) sec.outerHTML = passiveHtml(contacts.find((c) => c.pubKey === openNode));
+    if (tab === "map" && map) drawLinkLayers();
+    if (tab !== "chats") renderNodes();
+  }, 3000);
+}
+
+const selfNode = () => self && { pubKey: self.pubKey, name: self.name, lat: self.lat, lon: self.lon, type: 1, self: true };
+const passiveResolver = () => P.resolver(contacts, selfNode());
+const agoMs = (ms) => agoSecs((Date.now() - ms) / 1000);
+const times = (n) => `${n} time${n === 1 ? "" : "s"}`;
+
+function passiveHtml(c) {
+  if (!c || !self) return `<div class="node-section" id="passive-section"></div>`;
+  const res = passiveResolver();
+  const inb = P.inboundByNode(passive, res).get(c.pubKey);
+  const prs = P.pairs(passive, res);
+  const mine = prs.find((p) => (p.a.self && p.b === c) || (p.b.self && p.a === c));
+  const heardMe = mine ? (mine.a.self ? mine.ab : mine.ba) : null;
+  const others = prs.filter((p) => (p.a === c || p.b === c) && !p.a.self && !p.b.self)
+    .map((p) => p.a === c ? { o: p.b, out: p.ab, in: p.ba } : { o: p.a, out: p.ba, in: p.ab })
+    .sort((x, y) => ((y.out?.n || 0) + (y.in?.n || 0)) - ((x.out?.n || 0) + (x.in?.n || 0)));
+  const you = `<table class="nbr-table"><tbody>
+    <tr><td>This radio hears ${esc(c.name)}</td><td>${inb ? `${qualityBadge({ snr: inb.avg, ago: (Date.now() - inb.lastAt) / 1000 })}<div class="muted small">average of ${inb.n} packet${inb.n === 1 ? "" : "s"}, ${N.snrText(inb.min)} to ${N.snrText(inb.max)}, RSSI ${Math.round(inb.rssi)} dBm</div>` : `<span class="q-none">not heard directly yet</span>`}</td></tr>
+    <tr><td>${esc(c.name)} hears this radio</td><td>${heardMe ? `<span class="q" style="background:var(--ok)">yes</span> <span class="muted small">repeated your packets ${times(heardMe.n)} · last ${agoMs(heardMe.lastAt)}</span>` : `<span class="q-none">not seen repeating your packets yet</span>`}</td></tr>
+  </tbody></table>`;
+  const seen = others.length ? `<table class="nbr-table"><thead><tr><th>Seen in paths with</th><th>It heard ${esc(c.name)}</th><th>${esc(c.name)} heard it</th></tr></thead><tbody>
+    ${others.slice(0, 30).map((x) => `<tr><td><a href="#" data-goto="${x.o.pubKey}">${esc(x.o.name)}</a></td>
+      <td>${x.out ? `${times(x.out.n)} <span class="muted small">· ${agoMs(x.out.lastAt)}</span>` : `<span class="q-none">not seen</span>`}</td>
+      <td>${x.in ? `${times(x.in.n)} <span class="muted small">· ${agoMs(x.in.lastAt)}</span>` : `<span class="q-none">not seen</span>`}</td></tr>`).join("")}
+  </tbody></table>` : `<p class="muted small">Not seen next to another known repeater in a packet's path yet.</p>`;
+  return `<div class="node-section" id="passive-section">
+    <h3>Heard passively</h3>
+    <p class="muted small">From the packets this radio has received (no sign-in). Your radio's own links come from what it hears
+      directly (with SNR) and from ${esc(c.name)} repeating your packets (no SNR for that direction). "Seen in paths" counts
+      packets where one node re-broadcast the other's transmission, so it shows which way a link has worked.</p>
+    ${you}
+    ${c.type === ADV_TYPE.REPEATER || others.length ? seen : ""}
+  </div>`;
+}
+
 // ---------------------------------------------------------------- CLI
 
 const cliLog = (key) => store.get(`${dev}:cli:${key}`, []);
@@ -1150,10 +1213,11 @@ async function updateMap() {
     mapLayer = L.layerGroup().addTo(map);
     const legend = L.control({ position: "bottomleft" });
     legend.onAdd = () => {
-      const d = L.DomUtil.create("div", "map-legend");
-      d.innerHTML = [["self", "This radio"], [1, "Contact"], [2, "Repeater"], [3, "Room"], [4, "Sensor"]]
+      const d = L.DomUtil.create("details", "map-legend");
+      L.DomEvent.disableClickPropagation(d);
+      d.innerHTML = `<summary>Legend</summary>` + [["self", "This radio"], [1, "Contact"], [2, "Repeater"], [3, "Room"], [4, "Sensor"]]
         .map(([t, l]) => `<div><i style="background:${TYPE_COLORS[t]}"></i>${l}</div>`).join("")
-        + `<div style="margin-top:4px"><strong>Links</strong> (weaker direction; dashed = one way)</div>`
+        + `<div style="margin-top:4px"><strong>Lines</strong></div><div>This radio: how it hears them;<br>dotted until they repeat you</div><div><i style="background:#7a7f87;border-radius:2px;height:4px"></i>Paths: seen relaying (dashed = one way)</div><div>Tables: weaker direction (dashed = one way)</div>`
         + N.QUALITY.map((q) => `<div><i style="background:${q.color};border-radius:2px;height:4px"></i>${q.label}</div>`).join("");
       return d;
     };
@@ -1179,7 +1243,7 @@ async function updateMap() {
     m.addTo(mapLayer);
     mapMarkers.set(c.pubKey, m);
   }
-  if ($("#map-links").checked) drawLinks(L);
+  drawLinkLayers();
   if (self && hasLoc(self)) {
     L.circleMarker([self.lat, self.lon], { radius: 9, color: "#fff", weight: 3, fillColor: TYPE_COLORS.self, fillOpacity: 1 })
       .bindTooltip(`${esc(self.name)} (this radio)`).addTo(mapLayer);
@@ -1187,6 +1251,49 @@ async function updateMap() {
   const total = contacts.filter(hasLoc).length;
   $("#map-sub").textContent = `${nodes.length} of ${contacts.length} nodes shown${total < contacts.length ? `; ${contacts.length - total} share no location` : ""}`;
   if (!mapFitted) { fitMap(); mapFitted = true; }
+}
+
+// the link layers, in their own group so new packets don't close popups
+let linkLayer = null;
+function drawLinkLayers() {
+  const L = window.L;
+  if (!map || !L) return;
+  if (linkLayer) linkLayer.clearLayers(); else linkLayer = L.layerGroup().addTo(map);
+  if ($("#map-paths").checked) drawPathLinks(L);
+  if ($("#map-mine").checked) drawMyLinks(L);
+  if ($("#map-links").checked) drawLinks(L);
+  for (const m of mapMarkers.values()) m.bringToFront();   // lines under the markers
+}
+
+// links seen in packet paths (no SNR): grey, solid when seen both ways
+function drawPathLinks(L) {
+  for (const p of P.pairs(passive, passiveResolver())) {
+    if (p.a.self || p.b.self || !hasLoc(p.a) || !hasLoc(p.b)) continue;
+    const both = p.ab && p.ba;
+    const d = (from, to, x) => `${esc(from.name)} → ${esc(to.name)}: ${x ? `seen ${times(x.n)}, last ${agoMs(x.lastAt)}` : "not seen"}`;
+    L.polyline([[p.a.lat, p.a.lon], [p.b.lat, p.b.lon]], { color: "#7a7f87", weight: 2, opacity: 0.75, dashArray: both ? null : "4 6" })
+      .bindTooltip(`Seen in packet paths<br>${d(p.a, p.b, p.ab)}<br>${d(p.b, p.a, p.ba)}`, { sticky: true })
+      .addTo(linkLayer);
+  }
+}
+
+// this radio's links: coloured by the SNR it hears them at; dashed until
+// they have been seen repeating our packets
+function drawMyLinks(L) {
+  if (!self || !hasLoc(self)) return;
+  const res = passiveResolver();
+  const inb = P.inboundByNode(passive, res);
+  const heard = new Map(P.pairs(passive, res).filter((p) => p.a.self || p.b.self).map((p) => p.a.self ? [p.b.pubKey, p.ab] : [p.a.pubKey, p.ba]));
+  const keys = new Set([...inb.keys(), ...[...heard.entries()].filter(([, v]) => v).map(([k]) => k)]);
+  for (const k of keys) {
+    const c = contacts.find((x) => x.pubKey === k);
+    if (!c || !hasLoc(c)) continue;
+    const i = inb.get(k), h = heard.get(k);
+    const color = i ? N.quality(i.avg).color : "#7a7f87";
+    L.polyline([[self.lat, self.lon], [c.lat, c.lon]], { color, weight: 3, opacity: 0.9, dashArray: i && h ? null : "2 6" })
+      .bindTooltip(`This radio hears ${esc(c.name)}: ${i ? `${N.snrText(i.avg)} average (${i.n} packets)` : "not directly"}<br>${esc(c.name)} hears this radio: ${h ? `repeated your packets ${times(h.n)}` : "not seen yet"}`, { sticky: true })
+      .addTo(linkLayer);
+  }
 }
 
 // lines between repeaters with fetched neighbour tables: solid when both
@@ -1199,7 +1306,7 @@ function drawLinks(L) {
     const dir = (from, to, r) => r ? `${esc(from.name)} → ${esc(to.name)}: ${N.snrText(r.snr)} (${N.quality(r.snr).label})` : `${esc(from.name)} → ${esc(to.name)}: not measured`;
     L.polyline([[l.a.lat, l.a.lon], [l.b.lat, l.b.lon]], { color: q.color, weight: both ? 4 : 3, opacity: 0.85, dashArray: both ? null : "6 6" })
       .bindTooltip(`${dir(l.a, l.b, l.ab)}<br>${dir(l.b, l.a, l.ba)}`, { sticky: true })
-      .addTo(mapLayer);
+      .addTo(linkLayer);
   }
 }
 
@@ -1550,7 +1657,7 @@ $("#search").addEventListener("input", () => { renderLists(); if (tab === "map")
 document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
 $("#map-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); });
 $("#map-fit").addEventListener("click", () => fitMap());
-$("#map-links").addEventListener("change", () => updateMap());
+for (const id of ["#map-links", "#map-paths", "#map-mine"]) $(id).addEventListener("change", () => drawLinkLayers());
 $("#mute-btn").addEventListener("click", () => current && toggleConvMute(current));
 // browsers allow sound only after the person has used the page
 document.addEventListener("pointerdown", unlock, { once: true, capture: true });

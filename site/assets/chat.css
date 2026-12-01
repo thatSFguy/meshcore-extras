@@ -223,3 +223,7 @@ dialog.settings::backdrop { background: rgb(0 0 0 / 0.35); }
 .cli-row { display: flex; gap: 8px; }
 .cli-row input { flex: 1; font-family: var(--mono); }
 .map-links { margin: 0 6px 0 0; font-size: 0.85rem; }
+.map-layers { display: flex; gap: 10px; flex-wrap: wrap; font-size: 0.85rem; }
+.map-layers .check { margin: 0; font-size: 0.85rem; }
+.map-legend summary { cursor: pointer; font-weight: 600; }
+.map-legend[open] summary { margin-bottom: 4px; }

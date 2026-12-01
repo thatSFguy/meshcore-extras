@@ -69,7 +69,11 @@
       <div class="conv-head">
         <button class="icon-btn back" id="map-back" aria-label="Back">←</button>
         <div class="grow"><div class="conv-title">Map</div><div class="muted small" id="map-sub"></div></div>
-        <label class="check map-links" title="Lines between repeaters from fetched neighbour tables"><input type="checkbox" id="map-links" checked> Links</label>
+        <div class="map-layers">
+          <label class="check" title="This radio's links: what it hears directly (SNR) and who repeats its packets"><input type="checkbox" id="map-mine" checked> This radio</label>
+          <label class="check" title="Links seen in packet paths (no SNR)"><input type="checkbox" id="map-paths" checked> Paths</label>
+          <label class="check" title="Links from fetched repeater neighbour tables (SNR both ways)"><input type="checkbox" id="map-links" checked> Tables</label>
+        </div>
         <button id="map-fit">Show all</button>
       </div>
       <div class="map" id="map"></div>

@@ -104,6 +104,29 @@ facts about the mesh), stamped with when they were fetched, and replaced
 when fetched again. A table lists repeaters only, by key prefix, as the
 repeater reports it. The command-line history is kept per repeater.
 
+## Links heard passively
+
+Without signing in to anything, the page learns from every packet the radio
+receives (the radio reports each one, duplicates included, with its SNR and
+the path of repeaters it took):
+
+- **This radio's links.** "This radio hears X": the last hop of each packet,
+  or a node heard at zero hops, with the average, range and latest SNR.
+  "X hears this radio": X was seen re-broadcasting one of your own messages
+  or adverts. That direction has no SNR, only how often and how recently.
+- **Seen in paths.** Each pair of neighbouring hops in a flooded packet means
+  the second node heard the first. Seen both ways, the link works both ways.
+  Adverts add their sender to the first hop.
+
+Both show on each node's details page under **Heard passively**, and the
+node list shows "you hear it" with the SNR. The **Map** has three line
+layers: **This radio** (coloured by how your radio hears each node, dotted
+until it's been seen repeating you), **Paths** (grey, dashed when seen only
+one way) and **Tables** (from fetched neighbour tables). Hops are 1 to 3 byte
+key hashes, so a hop is placed only where exactly one known repeater
+matches it. Your sends add more evidence: a flood advert (⋯ menu) is a quick
+way to see which repeaters hear you. Kept per radio for 14 days.
+
 ## Sounds, notifications and muting
 
 **⋯ → Sounds and notifications** sets a sound (or none) for direct messages,
