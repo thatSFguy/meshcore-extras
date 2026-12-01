@@ -388,9 +388,10 @@ function parseContact(f) {
     hops: hopsOf(f[35]),
     outPath: pathOf(f[35], f.subarray(36, 100)),
     name: cstr(f.subarray(100, 132)),
-    lastAdvert: u32(f, 132),
+    lastAdvert: u32(f, 132),   // the advert's own timestamp: the NODE's clock, often wrong
     lat: f.length >= 140 ? i32(f, 136) / 1e6 : 0,
     lon: f.length >= 144 ? i32(f, 140) / 1e6 : 0,
+    heard: f.length >= 148 ? u32(f, 144) : 0,   // lastmod: this radio's clock when it last heard/updated it
   };
 }
 

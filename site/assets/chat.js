@@ -42,6 +42,7 @@ const pendingLogins = new Map(); // 6-byte key prefix (hex) -> { resolve, reject
 const pendingReqs = new Map();   // binary request tag (hex) -> { resolve, reject, timer }
 let nbrTables = {};              // repeater key -> { at, total, entries }: mesh facts, shared by every radio
 const fetching = new Set();      // repeater keys with a neighbour fetch running
+const fetchProgress = new Map(); // repeater key -> "14 of 30" while paging
 let passive = P.empty();         // link evidence from the RX log, per radio (see passive.js)
 
 // Conversation keys: "c:<channel secret hex>" or "d:<first 6 bytes of the contact's key, hex>"
@@ -734,7 +735,7 @@ function renderLists() {
   $("#filters").hidden = true;
   const q = $("#search").value.trim().toLowerCase();
   const match = (name) => !q || name.toLowerCase().includes(q);
-  const byRecent = (a, b) => (lastOf(b.conv)?.at || 0) - (lastOf(a.conv)?.at || 0) || (b.lastAdvert || 0) - (a.lastAdvert || 0);
+  const byRecent = (a, b) => (lastOf(b.conv)?.at || 0) - (lastOf(a.conv)?.at || 0) || heardAt(b) - heardAt(a);
 
   const chans = channels.map((c) => ({ ...c, conv: chanConv(c) })).filter((c) => match(c.name));
   const dms = contacts.filter((c) => c.type === ADV_TYPE.CHAT).map((c) => ({ ...c, conv: dmConv(c.pubKey) }));
@@ -814,16 +815,30 @@ function waitForLogin(prefix, ms) {
 
 function onLogin(r) {
   const p = pendingLogins.get(r.prefix);
-  if (!p) return;
+  if (!p) { lateLogin(r); return; }
   pendingLogins.delete(r.prefix);
   clearTimeout(p.timer);
   if (r.ok) p.resolve(r.role);
   else p.reject(new Error("The room refused the password"));
 }
 
+// A sign-in we gave up on can still be answered (a far node, a slow flood).
+// The radio passes the answer on while it's the last login it sent, so take
+// it then: otherwise the next try would sign in all over again.
+const LATE_LOGIN_MS = 3 * 60000;
+const loginAttempts = new Map();   // 6-byte prefix -> { contact, at }
+function lateLogin(r) {
+  const a = loginAttempts.get(r.prefix);
+  loginAttempts.delete(r.prefix);
+  if (!r.ok || !a || Date.now() - a.at > LATE_LOGIN_MS || roomSessions.has(a.contact.pubKey)) return;
+  recordSession(a.contact, r.role, false);
+  a.then?.();
+}
+
 async function signIn(contact, password, { quiet = false } = {}) {
   if (!comp.connected) throw new Error("Connect the radio first");
   const prefix = contact.pubKey.substring(0, 12);
+  loginAttempts.set(prefix, { contact, at: Date.now() });
   let role;
   try {
     const first = await comp.sendLogin(contact.pubKey, password);
@@ -841,6 +856,11 @@ async function signIn(contact, password, { quiet = false } = {}) {
     if (quiet) { toast(`${contact.name}: couldn't sign in automatically. ${e.message}`); return null; }
     throw e;
   }
+  loginAttempts.delete(prefix);
+  return recordSession(contact, role, quiet);
+}
+
+function recordSession(contact, role, quiet) {
   if (contact.type !== ADV_TYPE.ROOM && role !== "admin") role = "guest";   // below admin a repeater offers no CLI
   roomSessions.set(contact.pubKey, role);
   saveRoomSessions();
@@ -898,6 +918,10 @@ const TYPE_COLORS = { 1: "#2f7de1", 2: "#1a8a5a", 3: "#c0631a", 4: "#8a4fc0", se
 const TYPE_ICONS = { 1: "", 2: "R", 3: "⌂", 4: "S" };
 const hasLoc = (c) => !!(c.lat || c.lon);
 
+// When this radio last heard a node. The advert's own timestamp is the
+// node's clock, which can be years off, so it's only the fallback.
+const heardAt = (c) => c.heard || c.lastAdvert || 0;
+
 function ago(sec) {
   if (!sec) return "never";
   const d = Date.now() / 1000 - sec;
@@ -943,12 +967,12 @@ function renderNodes() {
   let html = "";
   const inb = self ? P.inboundByNode(passive, passiveResolver()) : new Map();
   for (const [t, label] of TYPE_GROUPS) {
-    const g = shown.filter((c) => c.type === t).sort((a, b) => (b.lastAdvert || 0) - (a.lastAdvert || 0));
+    const g = shown.filter((c) => c.type === t).sort((a, b) => heardAt(b) - heardAt(a));
     if (!g.length) continue;
     html += `<h3>${label}</h3>` + g.map((c) => `<button class="item" data-node="${c.pubKey}" aria-current="${openNode === c.pubKey}">
       ${nodeAvatar(c)}
       <span class="grow"><div class="name">${esc(c.name || c.pubKey.substring(0, 8))}</div>
-        <div class="prev">${hopsText(c)} · heard ${ago(c.lastAdvert)}${inb.get(c.pubKey) ? ` · you hear it ${N.snrText(inb.get(c.pubKey).avg)}` : ""}${hasLoc(c) ? " · 📍" : ""}</div></span>
+        <div class="prev">${hopsText(c)} · heard ${ago(heardAt(c))}${inb.get(c.pubKey) ? ` · you hear it ${N.snrText(inb.get(c.pubKey).avg)}` : ""}${hasLoc(c) ? " · 📍" : ""}</div></span>
     </button>`).join("");
   }
   if (!html) html = `<div class="hint muted small" style="padding-top:12px">${!dev ? "Connect to see nodes." : tab === "map" ? "No nodes with a location." : "No nodes yet. They are added when their adverts are heard."}</div>`;
@@ -981,7 +1005,8 @@ function showNode(pubKey) {
       <dl class="kv">
         <dt>Type</dt><dd>${TYPE_NAMES[c.type] || `Type ${c.type}`}</dd>
         <dt>Route</dt><dd>${route}</dd>
-        <dt>Last advert</dt><dd>${c.lastAdvert ? `${ago(c.lastAdvert)} (${esc(new Date(c.lastAdvert * 1000).toLocaleString())})` : "never"}</dd>
+        <dt>Last heard</dt><dd>${heardAt(c) ? `${ago(heardAt(c))} (${esc(new Date(heardAt(c) * 1000).toLocaleString())})` : "never"}</dd>
+        <dt>Its clock</dt><dd>${clockText(c)}</dd>
         <dt>Location</dt><dd>${hasLoc(c) ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}${self && hasLoc(self) ? ` · ${distance(self, c)} away` : ""}` : "not shared"}</dd>
         <dt>Public key</dt><dd class="mono small">${c.pubKey}</dd>
       </dl>
@@ -1038,6 +1063,16 @@ function qualityBadge(r) {
   const q = N.quality(r.snr);
   return `<span class="q" style="background:${q.color}" title="${q.label}">${N.snrText(r.snr)}</span> <span class="muted small">${q.label} · ${agoSecs(r.ago)}</span>`;
 }
+// The advert's timestamp against when we heard it: how far off its clock was.
+function clockText(c) {
+  if (!c.lastAdvert) return "unknown";
+  const stamp = esc(new Date(c.lastAdvert * 1000).toLocaleString());
+  if (!c.heard) return `advert dated ${stamp}`;
+  const off = c.lastAdvert - c.heard;
+  if (Math.abs(off) < 120) return "about right";
+  const d = Math.abs(off), amount = d < 7200 ? `${Math.round(d / 60)} min` : d < 172800 ? `${Math.round(d / 3600)} h` : `${Math.round(d / 86400)} days`;
+  return `${amount} ${off < 0 ? "behind" : "ahead"} <span class="muted small">(advert dated ${stamp})</span>`;
+}
 const agoSecs = (s) => s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 
 // this repeater's table, with the other direction from each neighbour's own table
@@ -1045,7 +1080,7 @@ function neighboursHtml(c) {
   const t = nbrTables[c.pubKey];
   const busy = fetching.has(c.pubKey);
   const head = `<h3>Neighbours ${t ? `<span class="muted small">collected ${agoSecs((Date.now() - t.at) / 1000)}${t.entries.length < t.total ? `, ${t.entries.length} of ${t.total}` : ""}</span>` : ""}
-    <button id="nbr-fetch" ${busy || !comp.connected ? "disabled" : ""}>${busy ? "Fetching…" : t ? "Fetch again" : "Fetch neighbours"}</button></h3>
+    <button id="nbr-fetch" ${busy || !comp.connected ? "disabled" : ""}>${busy ? `Fetching${fetchProgress.has(c.pubKey) ? ` ${fetchProgress.get(c.pubKey)}` : ""}…` : t ? "Fetch again" : "Fetch neighbours"}</button></h3>
     <p class="muted small">Other repeaters this one heard directly, and how well. The return direction shows once that
       neighbour's own table has been fetched. ${roomSessions.has(c.pubKey) ? "" : "Fetching signs in first (saved password, or blank for read-only)."}</p>`;
   if (!t) return `<div class="node-section">${head}</div>`;
@@ -1070,19 +1105,40 @@ function neighboursHtml(c) {
     <tbody>${rows}</tbody></table></div>`;
 }
 
-function waitForReq(tag, ms) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pendingReqs.delete(tag); reject(new Error("No reply from the node: is it in range?")); }, ms);
-    pendingReqs.set(tag, { resolve, reject, timer });
-  });
+// One binary request, tried up to three times with growing waits: again
+// over the same route, then by flood (when the contact had a route and
+// fallback is on). A reply to any earlier attempt still counts, since the
+// radio passes on replies whose tag it no longer expects. makePayload is
+// called per attempt (each needs fresh random bytes).
+const REQ_ATTEMPTS = 3;
+async function binaryRequest(c, makePayload, onRetry) {
+  let done;
+  const waiter = { done: (body) => done(body) };
+  const answered = new Promise((resolve) => { done = resolve; });
+  const tags = [];
+  try {
+    for (let attempt = 0; attempt < REQ_ATTEMPTS; attempt++) {
+      if (attempt === REQ_ATTEMPTS - 1 && settings.floodFallback && hasRoute(c)) {
+        onRetry?.(attempt, true);
+        await floodNext(c);
+      } else if (attempt) onRetry?.(attempt, false);
+      const sent = await comp.sendBinaryReq(c.pubKey, makePayload());
+      tags.push(sent.tag);
+      pendingReqs.set(sent.tag, waiter);
+      const wait = Math.max(sent.timeoutMs * 1.5, 8000) * (1 + attempt / 2) + 4000;
+      let timer;
+      const body = await Promise.race([answered, new Promise((r) => { timer = setTimeout(() => r(null), wait); })]);
+      clearTimeout(timer);
+      if (body) return body;
+    }
+    throw new Error("No reply from the node: is it in range?");
+  } finally {
+    for (const t of tags) pendingReqs.delete(t);
+  }
 }
 
 function onBinaryResponse(r) {
-  const p = pendingReqs.get(r.tag);
-  if (!p) return;
-  pendingReqs.delete(r.tag);
-  clearTimeout(p.timer);
-  p.resolve(r.body);
+  pendingReqs.get(r.tag)?.done(r.body);
 }
 
 // Signs in when needed (saved password, else blank for read-only), then
@@ -1099,22 +1155,27 @@ async function fetchNeighbours(c) {
       const pw = roomPasswords()[c.pubKey] ?? "";
       try { await signIn(c, pw); }
       catch (e) {
+        // if the answer turns up late, carry on from there
+        const a = loginAttempts.get(c.pubKey.substring(0, 12));
+        if (a) a.then = () => fetchNeighbours(c);
         throw new Error(pw ? `No answer to the saved password. ${e.message}` :
           "No answer to a blank password. A repeater stays silent when it refuses one, so it may want a guest password (Sign in…), or be out of reach.");
       }
+      // let the sign-in answer, and the route it brings back, finish
+      // being repeated before the request goes out on the same air
+      await new Promise((r) => setTimeout(r, 2000));
     }
     const table = { at: Date.now(), total: 0, entries: [] };
-    for (let page = 0; page < 6; page++) {
+    let partial = false;
+    for (let page = 0; page < 8; page++) {
       let body;
-      const sent = await comp.sendBinaryReq(c.pubKey, N.requestPayload(table.entries.length));
       try {
-        body = await waitForReq(sent.tag, Math.max(sent.timeoutMs * 1.5, 8000) + 4000);
+        body = await binaryRequest(c, () => N.requestPayload(table.entries.length), (n, flood) =>
+          toast(`${c.name}: no answer yet, ${flood ? "asking again by flood" : "asking again"}…`));
       } catch (e) {
-        if (sent.flood || !settings.floodFallback) throw e;
-        toast(`${c.name}: no answer, asking again by flood…`);
-        await floodNext(c);
-        const again = await comp.sendBinaryReq(c.pubKey, N.requestPayload(table.entries.length));
-        body = await waitForReq(again.tag, Math.max(again.timeoutMs * 1.5, 8000) + 4000);
+        if (!page) throw e;
+        partial = true;   // keep the pages we have
+        break;
       }
       const r = N.parseReply(body);
       if (!r) throw new Error("The node's reply wasn't a neighbour table");
@@ -1122,14 +1183,19 @@ async function fetchNeighbours(c) {
       table.total = r.total;
       table.entries.push(...r.entries);
       if (!r.entries.length || table.entries.length >= r.total) break;
+      fetchProgress.set(c.pubKey, `${table.entries.length} of ${r.total}`);
+      refresh();
     }
+    if (partial && !table.entries.length) throw new Error("No reply from the node: is it in range?");
     nbrTables[c.pubKey] = table;
     saveNbrs();
+    if (partial) { toast(`${c.name}: got ${table.entries.length} of ${table.total} neighbours; the rest didn't arrive. Fetch again for the rest.`); return; }
     toast(`${c.name}: ${table.entries.length ? `${table.entries.length} neighbour${table.entries.length === 1 ? "" : "s"}` : "no neighbours"}`);
   } catch (e) {
     toast(`${c.name}: ${e.message}`);
   } finally {
     fetching.delete(c.pubKey);
+    fetchProgress.delete(c.pubKey);
     refresh();
   }
 }
@@ -1597,7 +1663,7 @@ async function updateMap() {
       .bindTooltip(esc(c.name))
       .bindPopup(() => {
         const d = document.createElement("div");
-        d.innerHTML = `<strong>${esc(c.name)}</strong><br>${TYPE_NAMES[c.type] || "Node"} · ${hopsText(c)}<br>heard ${ago(c.lastAdvert)}${self && hasLoc(self) ? `<br>${distance(self, c)} away` : ""}<br>`;
+        d.innerHTML = `<strong>${esc(c.name)}</strong><br>${TYPE_NAMES[c.type] || "Node"} · ${hopsText(c)}<br>heard ${ago(heardAt(c))}${self && hasLoc(self) ? `<br>${distance(self, c)} away` : ""}<br>`;
         const b = document.createElement("button");
         b.textContent = c.type === ADV_TYPE.CHAT ? "Message" : c.type === ADV_TYPE.ROOM ? "Open room" : "Details";
         b.onclick = () => (c.type === ADV_TYPE.CHAT || c.type === ADV_TYPE.ROOM ? openConv(dmConv(c.pubKey)) : (setTab("nodes"), showNode(c.pubKey), $("#app").classList.add("in-conv")));
@@ -1750,7 +1816,7 @@ function renderHead() {
     const c = info.contact;
     const hops = c.hops !== undefined ? c.hops : c.pathLen === 0xff ? null : c.pathLen & 0x3f;
     sub = (hops == null ? "No path yet (messages flood)" : hops === 0 ? "Direct" : `${hops} hop${hops === 1 ? "" : "s"}`);
-    if (c.lastAdvert) sub += ` · heard ${when(c.lastAdvert * 1000)}`;
+    if (heardAt(c)) sub += ` · heard ${when(heardAt(c) * 1000)}`;
   } else sub = "Not in the radio's contacts";
   if (info.room) sub = `Room · ${ROLE_TEXT[roomSessions.get(info.contact.pubKey)] || "not signed in"} · ${sub}`;
   $("#conv-sub").textContent = sub;

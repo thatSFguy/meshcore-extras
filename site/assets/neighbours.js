@@ -7,7 +7,9 @@
 // when both tables have been fetched. Rows are key prefixes (not identities)
 // and are hearsay: what the repeater says it hears.
 
-export const PREFIX_BYTES = 6;
+// 4-byte prefixes fit 14 rows in a reply (6 bytes fit 11), so a typical
+// table takes fewer round trips; 4 bytes still tell nodes apart.
+export const PREFIX_BYTES = 4;
 const RESULTS_BUFFER = 130;   // the firmware's results_buffer
 export const PER_PAGE = Math.floor(RESULTS_BUFFER / (PREFIX_BYTES + 5));
 export const ORDER_NEWEST = 0;
