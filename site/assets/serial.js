@@ -145,13 +145,18 @@ export class FrameLink extends SerialBase {
       if (this.rx.length < 3 + len) return;
       const frame = Uint8Array.from(this.rx.slice(3, 3 + len));
       this.rx.splice(0, 3 + len);
-      if (frame[0] >= 0x80) {
-        this.onPush?.(frame);
-      } else if (this.waiter) {
-        const w = this.waiter;
-        this.waiter = null;
-        w.resolve(frame);
-      }
+      this._frame(frame);
+    }
+  }
+
+  // one complete frame from the device
+  _frame(frame) {
+    if (frame[0] >= 0x80) {
+      this.onPush?.(frame);
+    } else if (this.waiter) {
+      const w = this.waiter;
+      this.waiter = null;
+      w.resolve(frame);
     }
   }
 
