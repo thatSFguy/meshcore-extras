@@ -56,6 +56,27 @@ site's data in the browser deletes it.
 - The byte counter appears near the limit: a channel post also carries
   "your name: ", and a reply's quote counts too.
 
+## Channels
+
+**Manage** (next to Channels in the sidebar, or **⋯ → Channels…**) lists the
+radio's channel slots and what kind each is, decided by its key (the name is
+only a label):
+
+- **Hashtag:** type a name like `#bayarea`. The key is made from the name,
+  so everyone who types it joins the same channel, and anyone can read it.
+  Names are lowercase a–z, 0–9 and hyphens.
+- **New private:** a fresh random key. Its share link and key are shown
+  straight away to pass on.
+- **Join private:** paste the key (32 hex characters or base64) or a share
+  link (`meshcore://channel/add?name=…&secret=…`, the phone app's format).
+  The name comes from the link.
+- **Public:** offered when the radio doesn't have it.
+
+Each channel can be renamed, shared (link and key, with a warning: whoever
+has them can read everything on the channel, past messages too) or removed.
+Messages are kept by channel key, so a channel removed and added again gets
+its history back. Channels are obfuscated, not secure.
+
 ## Room servers
 
 Rooms are listed under **Rooms** in Chats. A room only accepts posts from, and

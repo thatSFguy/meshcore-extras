@@ -6,6 +6,7 @@ import { Companion, PUSH, ADV_TYPE, TXT_TYPE, hasBluetooth, hex, parseLogin, par
 import * as N from "./neighbours.js";
 import * as P from "./passive.js";
 import { RADIO_PRESETS } from "./presets.js";
+import * as C from "./channels.js";
 import { hasSerial, toast } from "./serial.js";
 import * as T from "./meshtext.js";
 import { SOUNDS, play, unlock } from "./sounds.js";
@@ -745,7 +746,7 @@ function renderLists() {
   }
   const shown = dms.filter((c) => match(c.name)).sort(byRecent);
 
-  let html = `<h3>Channels</h3>`;
+  let html = `<h3 class="with-act">Channels${comp.connected ? `<button class="link-btn" id="manage-channels">Manage</button>` : ""}</h3>`;
   html += chans.length ? chans.map((c) => itemHtml(c.conv, c.name, true, c.secret)).join("")
     : `<div class="hint muted small">${dev ? "No channels. Add them with Configure K.I.S.S. or the phone app." : "Connect to see channels."}</div>`;
   if (rooms.length) html += `<h3>Rooms</h3>` + rooms.map((c) => itemHtml(c.conv, c.name, false, c.pubKey, true)).join("");
@@ -754,6 +755,7 @@ function renderLists() {
     : `<div class="hint muted small">${dev ? "No contacts yet. Contacts are added when their adverts are heard." : ""}</div>`;
   $("#lists").innerHTML = html;
   $("#lists").querySelectorAll("[data-conv]").forEach((b) => b.addEventListener("click", () => openConv(b.dataset.conv)));
+  $("#manage-channels")?.addEventListener("click", () => showChannels());
 }
 
 // ---------------------------------------------------------------- room servers
@@ -1180,6 +1182,141 @@ function passiveHtml(c) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- channels
+
+let addKind = "hashtag";   // which add form is showing
+let sharing = null;        // secret of the channel whose share link is open
+
+async function reloadChannels() {
+  channels = await comp.getChannels();
+  store.set(`${dev}:channels`, channels);
+  for (const c of channels) if (!chanHashes.has(c.secret)) chanHashes.set(c.secret, await R.channelHash(c.secret));
+  renderLists();
+  if (current) renderHead();
+}
+
+async function writeChannel(idx, name, secret, what) {
+  await comp.setChannel(idx, name, secret);
+  await reloadChannels();
+  toast(what);
+}
+
+const freeSlot = () => {
+  const used = new Set(channels.map((c) => c.idx));
+  for (let i = 0; i < comp.maxChannels; i++) if (!used.has(i)) return i;
+  return -1;
+};
+
+async function showChannels() {
+  if (!comp.connected) { toast("Connect the radio first"); return; }
+  showMain("chan");
+  const kinds = await Promise.all(channels.map((c) => C.kindOf(c.name, c.secret)));
+  const hasPublic = channels.some((c) => c.secret === C.PUBLIC_SECRET);
+  const free = freeSlot();
+  const rows = channels.map((c, i) => `
+    <tr>
+      <td><a href="#" data-open="${c.secret}">${esc(c.name)}</a><div class="muted small">${C.KIND_TEXT[kinds[i]]}</div>
+        ${sharing === c.secret ? `<div class="share-box">
+          <p class="small"><strong>Anyone with this link or key can read everything on ${esc(c.name)}</strong>, including past messages, and there's no taking it back except moving everyone to a new key.</p>
+          <input class="mono" readonly value="${esc(C.shareLink(c.name, c.secret))}">
+          <div class="actions"><button data-copy-link="${c.secret}">Copy link</button><button data-copy-key="${c.secret}">Copy key</button></div>
+          <p class="muted small">Key: <span class="mono">${c.secret}</span></p></div>` : ""}</td>
+      <td class="chan-acts">
+        <button data-rename="${c.idx}">Rename</button>
+        ${kinds[i] === "public" ? "" : `<button data-share="${c.secret}">${sharing === c.secret ? "Hide" : "Share"}</button>`}
+        <button class="danger" data-remove="${c.idx}">Remove</button>
+      </td>
+    </tr>`).join("");
+  const form = {
+    hashtag: `<div class="row"><div class="field wide"><label for="ch-tag">Hashtag name</label><input id="ch-tag" placeholder="#bayarea" maxlength="31"></div></div>
+      <p class="muted small">Everyone who types the same name joins the same channel, so it's public to anyone who guesses it.</p>`,
+    new: `<div class="row"><div class="field wide"><label for="ch-name">Name</label><input id="ch-name" maxlength="31" placeholder="Family"></div></div>
+      <p class="muted small">Makes a new random key. Share it afterwards so others can join.</p>`,
+    join: `<div class="row"><div class="field wide"><label for="ch-name">Name</label><input id="ch-name" maxlength="31" placeholder="Taken from a link if you paste one"></div></div>
+      <div class="row" style="margin-top:8px"><div class="field wide"><label for="ch-key">Key or share link</label><input id="ch-key" class="mono" autocomplete="off" spellcheck="false" placeholder="32 hex characters, base64, or meshcore://channel/add?…"></div></div>`,
+    public: `<p class="muted small">The Public channel everyone shares by default.</p>`,
+  }[addKind];
+  $("#chan-view").innerHTML = `
+    <div class="conv-head">
+      <button class="icon-btn back" id="chan-back" aria-label="Back">←</button>
+      <div class="grow"><div class="conv-title">Channels</div><div class="muted small">${channels.length} of ${comp.maxChannels} slots used on ${esc(self.name)}</div></div>
+    </div>
+    <div class="node-body">
+      ${channels.length ? `<table class="nbr-table chan-table"><tbody>${rows}</tbody></table>` : `<p class="muted">No channels on this radio.</p>`}
+      <div class="node-section">
+        <h3>Add a channel</h3>
+        ${free < 0 ? `<p class="muted">All ${comp.maxChannels} slots are in use. Remove one first.</p>` : `
+        <div class="seg" role="radiogroup" aria-label="Kind of channel">
+          ${[["hashtag", "Hashtag"], ["new", "New private"], ["join", "Join private"], ...(hasPublic ? [] : [["public", "Public"]])]
+            .map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${addKind === k}">${l}</button>`).join("")}
+        </div>
+        <form id="ch-form" style="margin-top:10px">${form}<div class="actions"><button class="primary">Add channel</button></div></form>`}
+        <p class="muted small">Channels are obfuscated, not secure. Messages are kept per channel key, so removing a channel
+          and adding it back brings its history back.</p>
+      </div>
+    </div>`;
+
+  const v = $("#chan-view");
+  $("#chan-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); showMain("empty"); });
+  v.querySelectorAll("[data-open]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openConv("c:" + a.dataset.open); }));
+  v.querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { addKind = b.dataset.kind; showChannels(); }));
+  v.querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", () => { sharing = sharing === b.dataset.share ? null : b.dataset.share; showChannels(); }));
+  const copy = async (text, what) => { try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { toast("Couldn't copy: select it instead"); } };
+  v.querySelectorAll("[data-copy-link]").forEach((b) => b.addEventListener("click", () => { const c = channels.find((x) => x.secret === b.dataset.copyLink); copy(C.shareLink(c.name, c.secret), "Link"); }));
+  v.querySelectorAll("[data-copy-key]").forEach((b) => b.addEventListener("click", () => copy(b.dataset.copyKey, "Key")));
+  v.querySelectorAll("[data-rename]").forEach((b) => b.addEventListener("click", async () => {
+    const c = channels.find((x) => x.idx === +b.dataset.rename);
+    const kind = await C.kindOf(c.name, c.secret);
+    const input = prompt(`New name for ${c.name}`, c.name);
+    if (input == null) return;
+    const r = kind === "hashtag" && input.trim().startsWith("#") ? C.hashtagName(input) : C.privateName(input);
+    if (r.error) { toast(r.error); return; }
+    try { await writeChannel(c.idx, r.name, c.secret, `Renamed to ${r.name}`); } catch (e) { toast(e.message); }
+    showChannels();
+  }));
+  v.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", async () => {
+    const c = channels.find((x) => x.idx === +b.dataset.remove);
+    if (!confirm(`Remove ${c.name} from the radio? Its messages stay in this browser, and come back if you add the channel again.`)) return;
+    try { await writeChannel(c.idx, "", "0".repeat(32), `Removed ${c.name}`); } catch (e) { toast(e.message); }
+    if (sharing === c.secret) sharing = null;
+    showChannels();
+  }));
+  $("#ch-key")?.addEventListener("input", () => {
+    const r = C.parseKey($("#ch-key").value);
+    if (r.name && !$("#ch-name").value) $("#ch-name").value = r.name;
+  });
+  $("#ch-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    let name, secret;
+    if (addKind === "hashtag") {
+      const r = C.hashtagName($("#ch-tag").value);
+      if (r.error) { toast(r.error); return; }
+      name = r.name; secret = await C.hashtagSecret(r.name);
+    } else if (addKind === "public") {
+      name = C.PUBLIC_NAME; secret = C.PUBLIC_SECRET;
+    } else {
+      let keyName = "";
+      if (addKind === "join") {
+        const k = C.parseKey($("#ch-key").value);
+        if (k.error) { toast(k.error); return; }
+        secret = k.secret; keyName = k.name || "";
+      } else secret = C.randomSecret();
+      const n = C.privateName($("#ch-name").value || keyName);
+      if (n.error) { toast(n.error); return; }
+      name = n.name;
+    }
+    const dup = channels.find((c) => c.secret === secret);
+    if (dup) { toast(`That channel is already on the radio, as ${dup.name}`); return; }
+    const idx = freeSlot();
+    if (idx < 0) { toast("All channel slots are in use"); return; }
+    try {
+      await writeChannel(idx, name, secret, `Added ${name}`);
+      if (addKind === "new") sharing = secret;   // show the key to pass on
+    } catch (err) { toast(err.message); return; }
+    showChannels();
+  });
+}
+
 // ---------------------------------------------------------------- radio settings
 
 function showRadioSettings() {
@@ -1587,6 +1724,7 @@ function showMain(view) {
   $("#conv-inner").hidden = view !== "conv";
   $("#node-view").hidden = view !== "node";
   $("#radio-view").hidden = view !== "radio";
+  $("#chan-view").hidden = view !== "chan";
   $("#map-view").hidden = view !== "map";
   $("#app").classList.toggle("in-conv", view !== "empty");
 }
@@ -1878,6 +2016,7 @@ $("#menu").addEventListener("click", async (e) => {
     if (act === "advert-flood") { await comp.sendAdvert(true); toast("Advert sent across the mesh"); }
     if (act === "refresh") { await reloadLists(); toast("Reloaded"); }
     if (act === "radio") showRadioSettings();
+    if (act === "channels") showChannels();
     if (act === "disconnect") { userDisconnected = true; clearTimeout(reconnectTimer); await comp.disconnect(); }
     if (act === "settings") openSettings();
   } catch (err) { toast(err.message); }

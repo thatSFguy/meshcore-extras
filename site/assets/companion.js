@@ -11,7 +11,7 @@ const CMD = {
   SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SET_ADVERT_NAME: 8, SYNC_NEXT_MESSAGE: 10, SET_RADIO_PARAMS: 11,
   SET_RADIO_TX_POWER: 12, RESET_PATH: 13, SET_ADVERT_LATLON: 14, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
   SET_OTHER_PARAMS: 38, SET_PATH_HASH_MODE: 61,
-  LOGOUT: 29, GET_CHANNEL: 31, SEND_BINARY_REQ: 50,
+  LOGOUT: 29, GET_CHANNEL: 31, SET_CHANNEL: 32, SEND_BINARY_REQ: 50,
 };
 const RESP = {
   OK: 0, ERR: 1, CONTACTS_START: 2, CONTACT: 3, END_OF_CONTACTS: 4, SELF_INFO: 5, SENT: 6,
@@ -260,6 +260,16 @@ export class Companion {
       if (name) out.push({ idx: r[1], name, secret: hex(r.subarray(34, 50)) });
     }
     return out;
+  }
+
+  // Writes a channel slot. An empty name and an all-zero secret clear it.
+  setChannel(idx, name, secretHex) {
+    const f = new Uint8Array(50);
+    f[0] = CMD.SET_CHANNEL;
+    f[1] = idx;
+    f.set(enc.encode(name).subarray(0, 31), 2);
+    f.set(unhex(secretHex), 34);
+    return this._ok(f, "Channel");
   }
 
   // Next queued message, or null when there are none.
