@@ -5,6 +5,7 @@
 import { Companion, PUSH, ADV_TYPE, TXT_TYPE, hasBluetooth, hex, parseLogin, parseBinaryResponse } from "./companion.js";
 import * as N from "./neighbours.js";
 import * as P from "./passive.js";
+import { RADIO_PRESETS } from "./presets.js";
 import { hasSerial, toast } from "./serial.js";
 import * as T from "./meshtext.js";
 import { SOUNDS, play, unlock } from "./sounds.js";
@@ -201,7 +202,10 @@ function avatarStyle(name, key) {
   for (const ch of key || name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return `background:hsl(${h % 360} 45% 45%)`;
 }
-const initial = (name) => esc((Array.from(name.trim())[0] || "?").toUpperCase());
+// the first whole character (an emoji made of several code points stays whole)
+const graphemes = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter() : null;
+const firstChar = (s) => (graphemes ? graphemes.segment(s)[Symbol.iterator]().next().value?.segment : Array.from(s)[0]) || "?";
+const initial = (name) => esc(firstChar(name.trim()).toUpperCase());
 
 function nextTs() {
   lastTs = Math.max(Math.floor(Date.now() / 1000), lastTs + 1);
@@ -1136,6 +1140,158 @@ function passiveHtml(c) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- radio settings
+
+function showRadioSettings() {
+  if (!comp.connected) { toast("Connect the radio first"); return; }
+  showMain("radio");
+  const d = comp.device, me = comp.self;
+  const preset = RADIO_PRESETS.findIndex(([, f, b, sf, cr]) => f === me.freq && b === me.bw && sf === me.sf && cr === me.cr);
+  const phm = d.pathHashMode;
+  $("#radio-view").innerHTML = `
+    <div class="conv-head">
+      <button class="icon-btn back" id="radio-back" aria-label="Back">←</button>
+      <div class="grow"><div class="conv-title">Radio settings</div><div class="muted small">${esc(me.name)} · ${esc(d.model || "companion")}</div></div>
+    </div>
+    <div class="node-body">
+      <dl class="kv">
+        <dt>Board</dt><dd>${esc(d.model || "?")}</dd>
+        <dt>Firmware</dt><dd>${esc(d.version || "?")}${d.build ? ` (${esc(d.build)})` : ""} · protocol ${d.protocol ?? "?"}</dd>
+        <dt>Public key</dt><dd class="mono small">${me.pubKey}</dd>
+      </dl>
+
+      <div class="node-section">
+        <h3>Name</h3>
+        <form class="cli-row" id="rs-name-form"><input id="rs-name" maxlength="31" value="${esc(me.name)}"><button class="primary">Save</button></form>
+      </div>
+
+      <div class="node-section">
+        <h3>Path hash size</h3>
+        ${phm == null ? `<p class="muted small">This firmware doesn't support changing it (needs companion firmware with protocol 10 or newer).</p>` : `
+        <div class="seg" role="radiogroup" aria-label="Path hash size">
+          ${[0, 1, 2].map((m) => `<button type="button" data-phm="${m}" aria-pressed="${phm === m}">${m + 1} byte${m ? "s" : ""}</button>`).join("")}
+        </div>
+        <p class="muted small">How many bytes of each repeater's key go into a packet's path when this radio floods a
+          message. More bytes tell repeaters apart better on a busy mesh, but use more of each packet. Repeaters need
+          firmware that understands the size, and the mesh should agree on it: a mismatch is the first thing to check
+          when routes look right but nothing arrives.</p>`}
+      </div>
+
+      <div class="node-section">
+        <h3>Radio</h3>
+        <div class="row">
+          <div class="field wide"><label for="rs-preset">Preset</label>
+            <select id="rs-preset"><option value="">Custom</option>${RADIO_PRESETS.map(([n, f, b, sf, cr], i) => `<option value="${i}" ${i === preset ? "selected" : ""}>${esc(n)}: ${f} MHz, ${b} kHz, SF${sf}, CR${cr}</option>`).join("")}</select></div>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <div class="field"><label for="rs-freq">Frequency (MHz)</label><input id="rs-freq" type="number" step="0.001" value="${me.freq}"></div>
+          <div class="field"><label for="rs-bw">Bandwidth (kHz)</label>
+            <select id="rs-bw">${[7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500].map((b) => `<option ${b === me.bw ? "selected" : ""}>${b}</option>`).join("")}</select></div>
+          <div class="field"><label for="rs-sf">Spreading factor</label>
+            <select id="rs-sf">${[5, 6, 7, 8, 9, 10, 11, 12].map((v) => `<option ${v === me.sf ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+          <div class="field"><label for="rs-cr">Coding rate</label>
+            <select id="rs-cr">${[5, 6, 7, 8].map((v) => `<option ${v === me.cr ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <div class="field"><label for="rs-tx">Transmit power (dBm, max ${me.maxTxPower})</label><input id="rs-tx" type="number" min="-9" max="${me.maxTxPower}" value="${me.txPower}"></div>
+        </div>
+        <div class="actions"><button class="primary" id="rs-radio-save">Save radio settings</button></div>
+        <p class="muted small">Every node you want to reach must use the same frequency, bandwidth, spreading factor and
+          coding rate. Changes apply straight away.</p>
+      </div>
+
+      <div class="node-section">
+        <h3>Location</h3>
+        <div class="row">
+          <div class="field"><label for="rs-lat">Latitude</label><input id="rs-lat" type="number" step="0.000001" value="${me.lat || ""}"></div>
+          <div class="field"><label for="rs-lon">Longitude</label><input id="rs-lon" type="number" step="0.000001" value="${me.lon || ""}"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="rs-share" ${me.advertLocPolicy ? "checked" : ""}> Include the location in this radio's adverts</label>
+        <div class="actions"><button id="rs-here">Use this computer's location</button><button class="primary" id="rs-loc-save">Save location</button></div>
+      </div>
+
+      <div class="node-section">
+        <h3>Contacts</h3>
+        <label class="check"><input type="checkbox" id="rs-autoadd" ${me.manualAddContacts & 1 ? "" : "checked"}> Add nodes to contacts automatically when their adverts are heard</label>
+      </div>
+
+      <div class="node-section">
+        <h3>Restart</h3>
+        <div class="actions"><button class="danger" id="rs-reboot">Reboot the radio</button></div>
+      </div>
+    </div>`;
+
+  const done = async (what) => {
+    await comp.refresh();
+    self = comp.self;
+    store.set(`${dev}:self`, self);
+    renderMe();
+    toast(`${what} saved`);
+    showRadioSettings();
+  };
+  const run = async (fn, what) => { try { await fn(); await done(what); } catch (e) { toast(e.message); } };
+  const otherParams = (over) => comp.setOtherParams({ manualAddContacts: me.manualAddContacts, telemetry: me.telemetry, advertLocPolicy: me.advertLocPolicy, multiAcks: me.multiAcks, ...over });
+
+  $("#radio-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); showMain("empty"); });
+  $("#rs-name-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const n = $("#rs-name").value.trim();
+    if (!n) { toast("Give the radio a name"); return; }
+    run(() => comp.setName(n), "Name");
+  });
+  document.querySelectorAll("[data-phm]").forEach((b) => b.addEventListener("click", () => {
+    const m = +b.dataset.phm;
+    if (m === phm) return;
+    run(() => comp.setPathHashMode(m), `Path hash size (${m + 1} byte${m ? "s" : ""})`);
+  }));
+  $("#rs-preset").addEventListener("change", () => {
+    const p = RADIO_PRESETS[+$("#rs-preset").value];
+    if (!p) return;
+    $("#rs-freq").value = p[1];
+    $("#rs-bw").value = String(p[2]);
+    $("#rs-sf").value = String(p[3]);
+    $("#rs-cr").value = String(p[4]);
+    $("#rs-tx").value = Math.min(p[5], me.maxTxPower);
+  });
+  $("#rs-radio-save").addEventListener("click", () => {
+    const freq = parseFloat($("#rs-freq").value), bw = parseFloat($("#rs-bw").value);
+    const sf = +$("#rs-sf").value, cr = +$("#rs-cr").value, tx = parseInt($("#rs-tx").value, 10);
+    if (!(freq >= 150 && freq <= 2500)) { toast("Frequency must be 150 to 2500 MHz"); return; }
+    if (Number.isNaN(tx) || tx < -9 || tx > me.maxTxPower) { toast(`Transmit power must be -9 to ${me.maxTxPower} dBm`); return; }
+    if (!confirm(`Change the radio to ${freq} MHz, ${bw} kHz, SF${sf}, CR${cr}, ${tx} dBm? Nodes on other settings won't hear it.`)) return;
+    run(async () => { await comp.setRadio(freq, bw, sf, cr); if (tx !== me.txPower) await comp.setTxPower(tx); }, "Radio settings");
+  });
+  $("#rs-here").addEventListener("click", () => {
+    if (!navigator.geolocation) { toast("This browser can't give a location"); return; }
+    navigator.geolocation.getCurrentPosition(
+      (p) => { $("#rs-lat").value = p.coords.latitude.toFixed(6); $("#rs-lon").value = p.coords.longitude.toFixed(6); },
+      () => toast("Couldn't get this computer's location"), { timeout: 10000 });
+  });
+  $("#rs-loc-save").addEventListener("click", () => {
+    const lat = parseFloat($("#rs-lat").value || "0"), lon = parseFloat($("#rs-lon").value || "0");
+    if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) { toast("That isn't a valid position"); return; }
+    const share = $("#rs-share").checked ? 1 : 0;
+    run(async () => { await comp.setLocation(lat, lon); if (share !== me.advertLocPolicy) await otherParams({ advertLocPolicy: share }); }, "Location");
+  });
+  $("#rs-autoadd").addEventListener("change", (e) => {
+    run(() => otherParams({ manualAddContacts: e.target.checked ? me.manualAddContacts & ~1 : me.manualAddContacts | 1 }), "Contacts setting");
+  });
+  $("#rs-reboot").addEventListener("click", async () => {
+    if (!confirm("Reboot the radio? It will reconnect by itself over USB.")) return;
+    // disconnect ourselves (a USB-serial bridge keeps the port open through a
+    // reboot) and reconnect once it has started again
+    const kind = comp.kind;
+    userDisconnected = true;
+    try { await comp.reboot(); } catch {}
+    try { await comp.disconnect(); } catch {}
+    userDisconnected = false;
+    showMain("empty");
+    toast("Rebooting… reconnecting in a few seconds");
+    if (kind === "ble") scheduleReconnect(1);
+    else setTimeout(() => autoConnect(), 6000);
+  });
+}
+
 // ---------------------------------------------------------------- CLI
 
 const cliLog = (key) => store.get(`${dev}:cli:${key}`, []);
@@ -1359,6 +1515,7 @@ function showMain(view) {
   $("#empty-conv").hidden = view !== "empty";
   $("#conv-inner").hidden = view !== "conv";
   $("#node-view").hidden = view !== "node";
+  $("#radio-view").hidden = view !== "radio";
   $("#map-view").hidden = view !== "map";
   $("#app").classList.toggle("in-conv", view !== "empty");
 }
@@ -1649,6 +1806,7 @@ $("#menu").addEventListener("click", async (e) => {
     if (act === "advert-zero") { await comp.sendAdvert(false); toast("Advert sent to nearby radios"); }
     if (act === "advert-flood") { await comp.sendAdvert(true); toast("Advert sent across the mesh"); }
     if (act === "refresh") { await reloadLists(); toast("Reloaded"); }
+    if (act === "radio") showRadioSettings();
     if (act === "disconnect") { userDisconnected = true; clearTimeout(reconnectTimer); await comp.disconnect(); }
     if (act === "settings") openSettings();
   } catch (err) { toast(err.message); }

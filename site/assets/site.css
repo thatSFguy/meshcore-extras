@@ -13,7 +13,7 @@
   --ok: #1a6b54;
   --code: #f0f0ec;
   --radius: 10px;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif, "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji";
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }
@@ -62,7 +62,7 @@ body {
   font: 16px/1.55 var(--font);
 }
 a { color: var(--accent); }
-code, .mono { font-family: var(--mono); font-size: 0.9em; }
+code, .mono { font-family: var(--mono), "Noto Color Emoji"; font-size: 0.9em; }
 code { background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
 
 /* header */

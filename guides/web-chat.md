@@ -127,6 +127,27 @@ key hashes, so a hop is placed only where exactly one known repeater
 matches it. Your sends add more evidence: a flood advert (⋯ menu) is a quick
 way to see which repeaters hear you. Kept per radio for 14 days.
 
+## Radio settings
+
+**⋯ → Radio settings…** shows the connected radio's board, firmware and key,
+and changes:
+
+- **Name.**
+- **Path hash size:** 1, 2 or 3 bytes of each repeater's key per hop in the
+  packets this radio floods. The mesh should agree on it: a mismatch is the
+  first thing to check when routes look right but nothing arrives. Needs
+  companion firmware with protocol 10 or newer.
+- **Radio:** a regional preset or frequency, bandwidth, spreading factor and
+  coding rate, plus transmit power. Applies straight away; nodes on other
+  settings stop hearing it.
+- **Location:** set it by hand or from this computer, and choose whether
+  adverts include it.
+- **Contacts:** whether heard nodes are added automatically.
+- **Reboot:** the page reconnects afterwards.
+
+Each change sends the radio's other current values back with it, so nothing
+else is reset.
+
 ## Sounds, notifications and muting
 
 **⋯ → Sounds and notifications** sets a sound (or none) for direct messages,
