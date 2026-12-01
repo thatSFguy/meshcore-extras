@@ -7,8 +7,10 @@
   --mention-text: #5c4300;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --mention: #3d3213; --mention-text: #f3d27a; }
+  :root:not([data-theme="light"]) { --mention: #3d3213; --mention-text: #f3d27a; --map-tiles: brightness(0.75) invert(1) hue-rotate(180deg) saturate(0.6); }
 }
+:root[data-theme="dark"] { --mention: #3d3213; --mention-text: #f3d27a; --map-tiles: brightness(0.75) invert(1) hue-rotate(180deg) saturate(0.6); }
+.map .leaflet-tile-pane { filter: var(--map-tiles, none); }
 
 .chat-page [hidden] { display: none !important; }
 body.chat-page { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }

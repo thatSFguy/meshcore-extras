@@ -17,8 +17,9 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }
+/* dark: follows the system unless the theme toggle picked one (theme.js sets data-theme) */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #141517;
     --surface: #1d1f22;
     --text: #e8e8e6;
@@ -34,6 +35,22 @@
     --code: #26292d;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #141517;
+  --surface: #1d1f22;
+  --text: #e8e8e6;
+  --muted: #a0a4a8;
+  --border: #2f3236;
+  --accent: #4fb894;
+  --accent-text: #0d1f18;
+  --accent-soft: #1b2f28;
+  --warn: #e8b64c;
+  --warn-soft: #2d2615;
+  --danger: #ef7b7b;
+  --ok: #4fb894;
+  --code: #26292d;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -67,6 +84,8 @@ code { background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
 .nav { display: flex; gap: 16px; flex-wrap: wrap; }
 .nav a { color: var(--muted); text-decoration: none; font-size: 0.95rem; }
 .nav a:hover, .nav a[aria-current="page"] { color: var(--text); }
+.theme-btn { border: 0; background: transparent; color: var(--muted); padding: 2px 6px; font-size: 0.9rem; border-radius: 6px; }
+.theme-btn:hover:not(:disabled) { color: var(--text); background: var(--bg); }
 
 main { max-width: 880px; margin: 0 auto; padding: 28px 16px 64px; }
 h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 8px; }
