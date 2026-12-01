@@ -148,6 +148,20 @@ and changes:
 Each change sends the radio's other current values back with it, so nothing
 else is reset.
 
+Changing the hash size only affects packets this radio floods from then on.
+Routes already stored keep the size they were learned with, so the page
+offers to reset them, and each is relearned with the new size on its next
+send. Packets from other nodes use their own setting. A node's page also has
+**Reset route**.
+
+**Flood fallback** (Delivery, on by default): when a route goes quiet, the
+page forgets it so the radio floods, and the reply teaches the radio a new
+route. A DM's last try floods if the first two went over a stored route; a
+sign-in or a neighbour request with no answer is asked once more by flood.
+A CLI command with no reply isn't resent (commands aren't acknowledged, and
+one could run twice): the route is reset and the console says to send it
+again.
+
 ## Sounds, notifications and muting
 
 **⋯ → Sounds and notifications** sets a sound (or none) for direct messages,

@@ -138,7 +138,7 @@ const ALERT_KINDS = [
   ["reaction", "Reactions to my messages", "pop"],
 ];
 const settings = Object.assign(
-  { sound: true, volume: 60, desktop: false, mentionsBreakMute: true },
+  { sound: true, volume: 60, desktop: false, mentionsBreakMute: true, floodFallback: true },
   store.get("settings", {}),
 );
 settings.sounds = Object.assign(Object.fromEntries(ALERT_KINDS.map(([k, , d]) => [k, d])), settings.sounds || {});
@@ -529,10 +529,28 @@ async function sendMessage() {
   }
 }
 
+// Whether the radio holds a route to this contact (else it floods anyway).
+const hasRoute = (c) => { const x = contacts.find((k) => k.pubKey === c.pubKey) || c; return x.pathLen !== 0xff && x.pathLen !== undefined; };
+
+// Flood fallback (the phone app's rule): when a direct route goes quiet,
+// forget it so the radio floods, which also finds a new route.
+async function floodNext(c) {
+  await comp.resetPath(c.pubKey);
+  const x = contacts.find((k) => k.pubKey === c.pubKey);
+  if (x) { x.pathLen = 0xff; x.hops = null; x.outPath = []; }
+  if (current === dmConv(c.pubKey)) renderHead();
+  reloadContactsSoon();
+}
+
 // One attempt; on no ACK, tries again (same timestamp, so the receiver
-// drops duplicates) up to DM_ATTEMPTS. A late ACK from any attempt counts.
+// drops duplicates) up to DM_ATTEMPTS. The last attempt floods when the
+// contact had a route. A late ACK from any attempt counts.
 async function sendDm(msg, contact, attempt) {
   try {
+    if (attempt === DM_ATTEMPTS - 1 && settings.floodFallback && hasRoute(contact)) {
+      await floodNext(contact);
+      msg.flooded = true;
+    }
     const r = await comp.sendDirect(contact.pubKey, msg.text, msg.ts, attempt);
     noteSent(msg, contact.pubKey);
     if (msg.status === "delivered") return;
@@ -806,8 +824,17 @@ async function signIn(contact, password, { quiet = false } = {}) {
   const prefix = contact.pubKey.substring(0, 12);
   let role;
   try {
-    const { timeoutMs } = await comp.sendLogin(contact.pubKey, password);
-    role = await waitForLogin(prefix, Math.max(timeoutMs * 1.5, 8000) + 4000);
+    const first = await comp.sendLogin(contact.pubKey, password);
+    try {
+      role = await waitForLogin(prefix, Math.max(first.timeoutMs * 1.5, 8000) + 4000);
+    } catch (e) {
+      // sent over a stored route and no answer: ask again by flood
+      if (first.flood || !settings.floodFallback || !/No answer/.test(e.message)) throw e;
+      if ($("#room-dialog").open) $("#room-status").textContent = "No answer: asking again by flood to find a new route…";
+      await floodNext(contact);
+      const again = await comp.sendLogin(contact.pubKey, password);
+      role = await waitForLogin(prefix, Math.max(again.timeoutMs * 1.5, 8000) + 4000);
+    }
   } catch (e) {
     if (quiet) { toast(`${contact.name}: couldn't sign in automatically. ${e.message}`); return null; }
     throw e;
@@ -961,6 +988,7 @@ function showNode(pubKey) {
         ${isRoom ? `<button class="primary" id="node-msg">Open room</button>` : ""}
         ${isRep || isRoom ? (role ? `<button id="node-signout">Sign out</button>` : `<button id="node-signin">Sign in…</button>`) : ""}
         ${hasLoc(c) ? `<button id="node-map">Show on map</button>` : ""}
+        ${c.pathLen !== 0xff && comp.connected ? `<button id="node-reset" title="Forget the stored route; the next send floods and learns a new one">Reset route</button>` : ""}
         <button id="node-copy">Copy key</button>
       </div>
       ${isRep ? neighboursHtml(c) : ""}
@@ -976,6 +1004,9 @@ function showNode(pubKey) {
     roomSessions.delete(c.pubKey);
     saveRoomSessions();
     showNode(c.pubKey);
+  });
+  $("#node-reset")?.addEventListener("click", async () => {
+    try { await floodNext(c); toast(`${c.name}: route reset, the next send floods`); showNode(c.pubKey); } catch (e) { toast(e.message); }
   });
   $("#node-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(c.pubKey); toast("Key copied"); } catch { toast("Couldn't copy"); }
@@ -1072,8 +1103,17 @@ async function fetchNeighbours(c) {
     }
     const table = { at: Date.now(), total: 0, entries: [] };
     for (let page = 0; page < 6; page++) {
-      const { tag, timeoutMs } = await comp.sendBinaryReq(c.pubKey, N.requestPayload(table.entries.length));
-      const body = await waitForReq(tag, Math.max(timeoutMs * 1.5, 8000) + 4000);
+      let body;
+      const sent = await comp.sendBinaryReq(c.pubKey, N.requestPayload(table.entries.length));
+      try {
+        body = await waitForReq(sent.tag, Math.max(sent.timeoutMs * 1.5, 8000) + 4000);
+      } catch (e) {
+        if (sent.flood || !settings.floodFallback) throw e;
+        toast(`${c.name}: no answer, asking again by flood…`);
+        await floodNext(c);
+        const again = await comp.sendBinaryReq(c.pubKey, N.requestPayload(table.entries.length));
+        body = await waitForReq(again.tag, Math.max(again.timeoutMs * 1.5, 8000) + 4000);
+      }
       const r = N.parseReply(body);
       if (!r) throw new Error("The node's reply wasn't a neighbour table");
       if (!r.entries.length && page === 0 && r.total > 0) throw new Error(`The node says it knows ${r.total} neighbours but returned none`);
@@ -1174,7 +1214,8 @@ function showRadioSettings() {
         <p class="muted small">How many bytes of each repeater's key go into a packet's path when this radio floods a
           message. More bytes tell repeaters apart better on a busy mesh, but use more of each packet. Repeaters need
           firmware that understands the size, and the mesh should agree on it: a mismatch is the first thing to check
-          when routes look right but nothing arrives.</p>`}
+          when routes look right but nothing arrives. Routes already stored keep the size they were learned with until
+          they're reset, and packets from other nodes use their own setting.</p>`}
       </div>
 
       <div class="node-section">
@@ -1216,6 +1257,13 @@ function showRadioSettings() {
       </div>
 
       <div class="node-section">
+        <h3>Delivery</h3>
+        <label class="check"><input type="checkbox" id="rs-flood" ${settings.floodFallback ? "checked" : ""}> Flood when a route times out</label>
+        <p class="muted small">When a DM's last try, a sign-in or a request gets no answer over a stored route, forget the
+          route and send by flood instead. The reply teaches the radio a new route. A page setting, kept in this browser.</p>
+      </div>
+
+      <div class="node-section">
         <h3>Restart</h3>
         <div class="actions"><button class="danger" id="rs-reboot">Reboot the radio</button></div>
       </div>
@@ -1242,7 +1290,14 @@ function showRadioSettings() {
   document.querySelectorAll("[data-phm]").forEach((b) => b.addEventListener("click", () => {
     const m = +b.dataset.phm;
     if (m === phm) return;
-    run(() => comp.setPathHashMode(m), `Path hash size (${m + 1} byte${m ? "s" : ""})`);
+    run(async () => {
+      await comp.setPathHashMode(m);
+      const routed = contacts.filter((x) => x.pathLen !== 0xff && ((x.pathLen >> 6) & 3) !== m);
+      if (routed.length && confirm(`${routed.length} stored route${routed.length === 1 ? " uses" : "s use"} another hash size. Reset ${routed.length === 1 ? "it" : "them"} so ${routed.length === 1 ? "it's" : "they're"} learned again with ${m + 1}-byte hashes? Each contact's next send then floods once.`)) {
+        for (const x of routed) { try { await comp.resetPath(x.pubKey); x.pathLen = 0xff; x.hops = null; x.outPath = []; } catch {} }
+        reloadContactsSoon();
+      }
+    }, `Path hash size (${m + 1} byte${m ? "s" : ""})`);
   }));
   $("#rs-preset").addEventListener("change", () => {
     const p = RADIO_PRESETS[+$("#rs-preset").value];
@@ -1273,6 +1328,7 @@ function showRadioSettings() {
     const share = $("#rs-share").checked ? 1 : 0;
     run(async () => { await comp.setLocation(lat, lon); if (share !== me.advertLocPolicy) await otherParams({ advertLocPolicy: share }); }, "Location");
   });
+  $("#rs-flood").addEventListener("change", (e) => { settings.floodFallback = e.target.checked; saveSettings(); toast(e.target.checked ? "Flood fallback on" : "Flood fallback off"); });
   $("#rs-autoadd").addEventListener("change", (e) => {
     run(() => otherParams({ manualAddContacts: e.target.checked ? me.manualAddContacts & ~1 : me.manualAddContacts | 1 }), "Contacts setting");
   });
@@ -1320,15 +1376,30 @@ async function runCli(c, cmd) {
   if (!cmd) return;
   cliAppend(c.pubKey, "out", cmd);
   $("#cli-input").value = "";
-  try { await comp.sendCli(c.pubKey, cmd); }
-  catch (e) { cliAppend(c.pubKey, "err", e.message); }
+  try {
+    const sent = await comp.sendCli(c.pubKey, cmd);
+    clearTimeout(cliWaits.get(c.pubKey));
+    cliWaits.set(c.pubKey, setTimeout(async () => {
+      cliWaits.delete(c.pubKey);
+      // no reply. Not resent by itself: a CLI command isn't ACKed and could run twice.
+      let msg = "No reply.";
+      if (!sent.flood && settings.floodFallback && comp.connected) {
+        try { await floodNext(c); msg += " The route was reset: send the command again to try by flood."; } catch {}
+      } else msg += " The node may be out of reach.";
+      cliAppend(c.pubKey, "err", msg);
+      if (openNode === c.pubKey && !$("#node-view").hidden) showNode(c.pubKey);
+    }, Math.max(sent.timeoutMs * 1.5, 8000) + 6000));
+  } catch (e) { cliAppend(c.pubKey, "err", e.message); }
   showNode(c.pubKey);
   $("#cli-input")?.focus();
 }
 
+const cliWaits = new Map();   // node key -> no-reply timer
 function onCliReply(prefix, text) {
   const c = contactByPrefix(prefix);
   if (!c) return;
+  clearTimeout(cliWaits.get(c.pubKey));
+  cliWaits.delete(c.pubKey);
   cliAppend(c.pubKey, "in", text);
   if (openNode === c.pubKey && !$("#node-view").hidden) { showNode(c.pubKey); $("#cli-input")?.focus(); }
 }
@@ -1579,7 +1650,7 @@ function statusText(m) {
   }
   switch (m.status) {
     case "sending": return "sending…";
-    case "sent": return isChannelConv(m.conv) ? "sent" : m.attempts > 1 ? `sent (try ${m.attempts})` : "sent";
+    case "sent": return isChannelConv(m.conv) ? "sent" : m.attempts > 1 ? `sent (try ${m.attempts}${m.flooded ? ", by flood" : ""})` : "sent";
     case "delivered": return "delivered ✓";
     case "failed": return `<span class="failed">not delivered</span> · <a href="#" data-retry>retry</a>`;
   }

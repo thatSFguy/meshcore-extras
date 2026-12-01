@@ -9,7 +9,7 @@ export const hasBluetooth = typeof navigator !== "undefined" && "bluetooth" in n
 const CMD = {
   APP_START: 1, SEND_TXT_MSG: 2, SEND_CHANNEL_TXT_MSG: 3, GET_CONTACTS: 4, GET_DEVICE_TIME: 5,
   SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SET_ADVERT_NAME: 8, SYNC_NEXT_MESSAGE: 10, SET_RADIO_PARAMS: 11,
-  SET_RADIO_TX_POWER: 12, SET_ADVERT_LATLON: 14, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
+  SET_RADIO_TX_POWER: 12, RESET_PATH: 13, SET_ADVERT_LATLON: 14, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
   SET_OTHER_PARAMS: 38, SET_PATH_HASH_MODE: 61,
   LOGOUT: 29, GET_CHANNEL: 31, SEND_BINARY_REQ: 50,
 };
@@ -322,6 +322,7 @@ export class Companion {
     f.set(t, 13);
     const r = await this.request(f);
     if (r[0] !== RESP.SENT) throw new Error("The radio didn't send the command");
+    return { flood: r[1] === 1, timeoutMs: u32(r, 6) };
   }
 
   // A binary request (e.g. neighbours). Returns { tag (hex), timeoutMs }; the
@@ -334,7 +335,16 @@ export class Companion {
     f.set(payload, 33);
     const r = await this.request(f);
     if (r[0] !== RESP.SENT) throw new Error(r[0] === RESP.ERR && r[1] === 2 ? "That node isn't in the radio's contacts" : "The radio didn't send the request");
-    return { tag: hex(r.subarray(2, 6)), timeoutMs: u32(r, 6) };
+    return { tag: hex(r.subarray(2, 6)), flood: r[1] === 1, timeoutMs: u32(r, 6) };
+  }
+
+  // Forgets the stored route to a contact, so the next send floods (and the
+  // reply teaches the radio a fresh route).
+  resetPath(pubKeyHex) {
+    const f = new Uint8Array(33);
+    f[0] = CMD.RESET_PATH;
+    f.set(unhex(pubKeyHex), 1);
+    return this._ok(f, "Reset route");
   }
 
   async logout(pubKeyHex) {
