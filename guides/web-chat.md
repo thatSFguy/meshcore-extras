@@ -42,13 +42,23 @@ first.
 - History is kept in this browser, separately for each radio, and is readable
   offline.
 
+## Room servers
+
+Rooms are listed under **Rooms** in Chats. A room only accepts posts from, and
+sends new posts to, people who have signed in, so open it and click **Sign
+in**. Many rooms keep the default password, "hello". Tick **Remember** to sign
+in automatically whenever you open the room. Posts show who wrote them.
+Reactions aren't offered in rooms. A read-only (guest) sign-in receives posts,
+but the room won't accept yours. **Sign out** in the room's header ends the
+session.
+
 ## Nodes and map
 
 - **Nodes** lists everything the radio knows: contacts, repeaters, rooms and
   sensors, with filters, hop counts and when each was last heard. Click one
   for its route (with repeater names), location, distance from your radio
-  and key, and **Message** for contacts. Room login and repeater admin
-  aren't in this page yet; use the phone app for those.
+  and key, and **Message** for contacts. Repeater admin isn't in this
+  page yet; use the phone app for that.
 - **Map** shows every node that shares a location, coloured by type, and
   your radio if it has a location set. It uses Leaflet and OpenStreetMap
   tiles, loaded only when you open the map.

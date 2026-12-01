@@ -8,7 +8,8 @@ export const hasBluetooth = typeof navigator !== "undefined" && "bluetooth" in n
 
 const CMD = {
   APP_START: 1, SEND_TXT_MSG: 2, SEND_CHANNEL_TXT_MSG: 3, GET_CONTACTS: 4, GET_DEVICE_TIME: 5,
-  SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SYNC_NEXT_MESSAGE: 10, DEVICE_QUERY: 22, GET_CHANNEL: 31,
+  SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SYNC_NEXT_MESSAGE: 10, DEVICE_QUERY: 22, SEND_LOGIN: 26,
+  LOGOUT: 29, GET_CHANNEL: 31,
 };
 const RESP = {
   OK: 0, ERR: 1, CONTACTS_START: 2, CONTACT: 3, END_OF_CONTACTS: 4, SELF_INFO: 5, SENT: 6,
@@ -16,7 +17,8 @@ const RESP = {
   CONTACT_MSG_V3: 16, CHANNEL_MSG_V3: 17, CHANNEL_INFO: 18,
 };
 export const PUSH = {
-  ADVERT: 0x80, PATH_UPDATED: 0x81, SEND_CONFIRMED: 0x82, MSG_WAITING: 0x83, LOG_RX_DATA: 0x88, NEW_ADVERT: 0x8a,
+  ADVERT: 0x80, PATH_UPDATED: 0x81, SEND_CONFIRMED: 0x82, MSG_WAITING: 0x83, LOGIN_SUCCESS: 0x85,
+  LOGIN_FAIL: 0x86, LOG_RX_DATA: 0x88, NEW_ADVERT: 0x8a,
   CONTACT_DELETED: 0x8f,
 };
 export const ADV_TYPE = { CHAT: 1, REPEATER: 2, ROOM: 3, SENSOR: 4 };
@@ -233,6 +235,27 @@ export class Companion {
     return { flood: r[1] === 1, ack: hex(r.subarray(2, 6)), timeoutMs: u32(r, 6) };
   }
 
+  // Sends a login (room or repeater password). The answer arrives later as
+  // PUSH LOGIN_SUCCESS / LOGIN_FAIL, or never (a room drops a wrong password
+  // when it doesn't allow read-only guests). Returns { timeoutMs }.
+  async sendLogin(pubKeyHex, password) {
+    const pw = enc.encode(password).subarray(0, 15);
+    const f = new Uint8Array(33 + pw.length);
+    f[0] = CMD.SEND_LOGIN;
+    f.set(unhex(pubKeyHex), 1);
+    f.set(pw, 33);
+    const r = await this.request(f);
+    if (r[0] !== RESP.SENT) throw new Error(r[0] === RESP.ERR && r[1] === 2 ? "That room isn't in the radio's contacts" : "The radio didn't send the sign-in");
+    return { flood: r[1] === 1, timeoutMs: u32(r, 6) };
+  }
+
+  async logout(pubKeyHex) {
+    const f = new Uint8Array(33);
+    f[0] = CMD.LOGOUT;
+    f.set(unhex(pubKeyHex), 1);
+    await this.request(f);
+  }
+
   async sendAdvert(flood) {
     const r = await this.request(Uint8Array.of(CMD.SEND_SELF_ADVERT, flood ? 1 : 0));
     if (r[0] !== RESP.OK) throw new Error("The radio didn't send the advert");
@@ -265,6 +288,20 @@ function parseContact(f) {
 
 export const contactFromPush = parseContact;
 
+// PUSH LOGIN_SUCCESS / LOGIN_FAIL: { ok, prefix (6 bytes hex), role }
+// role: "admin" | "member" | "guest" (a room's read-only guest: receives
+// posts, but its own are dropped). From the ACL byte when the firmware
+// sends it, else the legacy byte (rooms: 2 = guest).
+export function parseLogin(f) {
+  const prefix = hex(f.subarray(2, 8));
+  if (f[0] === PUSH.LOGIN_FAIL) return { ok: false, prefix };
+  let role = "member";
+  if (f[1] === 1) role = "admin";
+  else if (f.length >= 13) role = (f[12] & 3) === 0 ? "guest" : (f[12] & 3) === 3 ? "admin" : "member";
+  else if (f[1] === 2) role = "guest";
+  return { ok: true, prefix, role };
+}
+
 // A message frame from CMD_SYNC_NEXT_MESSAGE, or null.
 function parseMessage(f) {
   const c = f[0];
@@ -275,8 +312,10 @@ function parseMessage(f) {
     const pathLen = f[i++];
     const type = f[i++];
     const ts = u32(f, i); i += 4;
-    if (type === TXT_SIGNED) i += 4;
-    return { kind: "dm", prefix, hops: hopsOf(pathLen), type, ts, snr, text: dec.decode(f.subarray(i)) };
+    // room servers send posts as "signed" text: the author's 4-byte key prefix first
+    let author = null;
+    if (type === TXT_SIGNED) { author = hex(f.subarray(i, i + 4)); i += 4; }
+    return { kind: "dm", prefix, hops: hopsOf(pathLen), type, ts, snr, author, text: dec.decode(f.subarray(i)) };
   }
   if (c === RESP.CHANNEL_MSG_V3 || c === RESP.CHANNEL_MSG) {
     let i = c === RESP.CHANNEL_MSG_V3 ? 4 : 1;

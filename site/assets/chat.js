@@ -2,7 +2,7 @@
 // Bluetooth, with reactions, replies and mentions in the phone apps' text
 // formats (see meshtext.js). History is kept in IndexedDB, per radio.
 
-import { Companion, PUSH, ADV_TYPE, hasBluetooth, hex } from "./companion.js";
+import { Companion, PUSH, ADV_TYPE, hasBluetooth, hex, parseLogin } from "./companion.js";
 import { hasSerial, toast } from "./serial.js";
 import * as T from "./meshtext.js";
 import { SOUNDS, play, unlock } from "./sounds.js";
@@ -33,6 +33,8 @@ const pendingAcks = new Map();   // ack hex -> message
 const seenReactions = new Set();
 let recentSent = [];             // { msg, at, conv, pubKey? } of the last minute, newest last
 let chanHashes = new Map();      // channel secret -> SHA-256(secret)[0]
+const roomSessions = new Map();  // room public key -> "admin" | "member" | "guest" (this page's sign-ins)
+const pendingLogins = new Map(); // 6-byte key prefix (hex) -> { resolve, reject, timer }
 
 // Conversation keys: "c:<channel secret hex>" or "d:<first 6 bytes of the contact's key, hex>"
 const chanConv = (c) => "c:" + c.secret;
@@ -174,8 +176,11 @@ function convInfo(conv) {
   }
   const prefix = conv.substring(2);
   const c = contactByPrefix(prefix);
-  return { channel: false, name: c ? c.name : `Unknown (${prefix.substring(0, 8)})`, contact: c };
+  return { channel: false, room: c?.type === ADV_TYPE.ROOM, name: c ? c.name : `Unknown (${prefix.substring(0, 8)})`, contact: c };
 }
+
+// channels and rooms show who wrote each message; DMs don't
+const isGroupConv = (conv) => { const i = convInfo(conv); return i.channel || i.room; };
 
 // the sender name a message's reaction hash is built from (channels)
 const senderOf = (m) => (m.out ? self?.name || "" : m.sender || "");
@@ -234,6 +239,7 @@ async function connect(kind) {
 }
 
 comp.onDisconnect = () => {
+  roomSessions.clear();
   for (const m of pendingAcks.values()) clearTimeout(m._timer);
   setConnected(false);
   toast("Radio disconnected");
@@ -287,6 +293,7 @@ comp.onPush = (f) => {
     case PUSH.MSG_WAITING: drain(); break;
     case PUSH.SEND_CONFIRMED: onAck(hex(f.subarray(1, 5))); break;
     case PUSH.LOG_RX_DATA: onRxLog(f.subarray(3)); break;
+    case PUSH.LOGIN_SUCCESS: case PUSH.LOGIN_FAIL: onLogin(parseLogin(f)); break;
     case PUSH.ADVERT: case PUSH.NEW_ADVERT: case PUSH.PATH_UPDATED: case PUSH.CONTACT_DELETED:
       reloadContactsSoon(); break;
   }
@@ -304,6 +311,19 @@ async function onIncoming(m) {
   } else {
     conv = dmConv(m.prefix);
     sender = contactByPrefix(m.prefix)?.name || "";
+    if (m.author) {
+      // a room post: the room relays it, the author is in the 4-byte prefix
+      if (self && self.pubKey.startsWith(m.author)) {
+        // our own post synced back from the room
+        if (list(conv).some((x) => x.out && x.text === m.text)) return;
+        const own = { dev, conv, ts: m.ts, at: Date.now(), out: true, sender: self.name, text: m.text, status: "delivered", reactions: [] };
+        list(conv).push(own);
+        await dbPut(own);
+        if (current === conv) renderMsgs();
+        return;
+      }
+      sender = contactByPrefix(m.author)?.name || `Unknown (${m.author})`;
+    }
   }
 
   const r = T.parseReaction(m.text);
@@ -360,10 +380,11 @@ async function applyReaction(conv, r, from, out) {
 
 function onNewMessage(conv, msg) {
   const info = convInfo(conv);
-  const tagged = info.channel && T.tagsMe(msg.text, self?.name);
-  const kind = !info.channel ? "dm" : tagged ? "mention" : "channel";
-  const who = info.channel ? `${msg.sender} in ${info.name}` : info.name;
-  alertUser(kind, conv, info.channel ? msg.sender : null, who, T.oneLine(T.previewBody(msg.text), 120));
+  const group = info.channel || info.room;
+  const tagged = group && T.tagsMe(msg.text, self?.name);
+  const kind = !group ? "dm" : tagged ? "mention" : "channel";
+  const who = group ? `${msg.sender} in ${info.name}` : info.name;
+  alertUser(kind, conv, group ? msg.sender : null, who, T.oneLine(T.previewBody(msg.text), 120));
   if (current === conv && !document.hidden) markRead(conv);
   renderLists();
   if (current === conv) renderMsgs(true);
@@ -388,6 +409,7 @@ async function sendMessage() {
   const info = convInfo(current);
   if (T.utf8Len(text) > T.textBudget(info.channel, self?.name)) { toast("That's too long for one message"); return; }
   if (!comp.connected) { toast("Connect the radio first"); return; }
+  if (info.room && roomSessions.get(info.contact.pubKey) === "guest") { toast("You're signed in read-only: this room won't accept your posts"); return; }
   if (info.channel ? !info.ch : !info.contact) {
     toast(info.channel ? "That channel isn't on the radio any more" : "That contact isn't on the radio");
     return;
@@ -562,14 +584,15 @@ function when(ms) {
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-function itemHtml(conv, name, isCh, key) {
+function itemHtml(conv, name, isCh, key, isRoom = false) {
   const last = lastOf(conv);
   const u = unread(conv);
   const muted = isConvMuted(conv);
   let prev = "";
-  if (last) prev = (last.out ? "You: " : isCh && last.sender && !last.note ? last.sender + ": " : "") + T.oneLine(T.previewBody(last.text), 60);
+  if (last) prev = (last.out ? "You: " : (isCh || isRoom) && last.sender && !last.note ? last.sender + ": " : "") + T.oneLine(T.previewBody(last.text), 60);
+  else if (isRoom) prev = roomSessions.has(key) ? "Signed in" : "Not signed in";
   return `<button class="item" data-conv="${esc(conv)}" aria-current="${current === conv}">
-    <span class="avatar${isCh ? " ch" : ""}" style="${avatarStyle(name, key)}">${isCh ? "#" : initial(name)}</span>
+    <span class="avatar${isCh ? " ch" : ""}${isRoom ? " t3" : ""}" style="${isRoom ? `background:${TYPE_COLORS[3]}` : avatarStyle(name, key)}">${isCh ? "#" : isRoom ? "⌂" : initial(name)}</span>
     <span class="grow"><div class="name">${esc(name)}${muted ? `<span class="muted-icon" title="Muted">🔕</span>` : ""}</div><div class="prev">${esc(prev) || "&nbsp;"}</div></span>
     <span class="meta">${last ? `<span class="when">${when(last.at)}</span>` : ""}
       ${u.at && !(muted && !settings.mentionsBreakMute) ? `<span class="badge at">@</span>` : u.n ? `<span class="badge${muted ? " quiet" : ""}">${u.n}</span>` : ""}</span>
@@ -591,21 +614,133 @@ function renderLists() {
 
   const chans = channels.map((c) => ({ ...c, conv: chanConv(c) })).filter((c) => match(c.name));
   const dms = contacts.filter((c) => c.type === ADV_TYPE.CHAT).map((c) => ({ ...c, conv: dmConv(c.pubKey) }));
+  const rooms = contacts.filter((c) => c.type === ADV_TYPE.ROOM).map((c) => ({ ...c, conv: dmConv(c.pubKey) }))
+    .filter((c) => match(c.name)).sort(byRecent);
   // DMs from senders not (or no longer) in the radio's contacts
   for (const conv of msgs.keys()) {
-    if (!isChannelConv(conv) && !dms.some((d) => d.conv === conv)) dms.push({ conv, name: convInfo(conv).name, pubKey: conv.substring(2) });
+    if (!isChannelConv(conv) && !dms.some((d) => d.conv === conv) && !convInfo(conv).contact) dms.push({ conv, name: convInfo(conv).name, pubKey: conv.substring(2) });
   }
   const shown = dms.filter((c) => match(c.name)).sort(byRecent);
 
   let html = `<h3>Channels</h3>`;
   html += chans.length ? chans.map((c) => itemHtml(c.conv, c.name, true, c.secret)).join("")
     : `<div class="hint muted small">${dev ? "No channels. Add them with Configure K.I.S.S. or the phone app." : "Connect to see channels."}</div>`;
+  if (rooms.length) html += `<h3>Rooms</h3>` + rooms.map((c) => itemHtml(c.conv, c.name, false, c.pubKey, true)).join("");
   html += `<h3>Direct messages</h3>`;
   html += shown.length ? shown.map((c) => itemHtml(c.conv, c.name, false, c.pubKey)).join("")
     : `<div class="hint muted small">${dev ? "No contacts yet. Contacts are added when their adverts are heard." : ""}</div>`;
   $("#lists").innerHTML = html;
   $("#lists").querySelectorAll("[data-conv]").forEach((b) => b.addEventListener("click", () => openConv(b.dataset.conv)));
 }
+
+// ---------------------------------------------------------------- room servers
+
+const ROLE_TEXT = { admin: "admin", member: "signed in", guest: "read-only" };
+const roomPasswords = () => store.get(`${dev}:roompw`, {});
+let roomDialogFor = null;   // contact the sign-in dialog is for
+
+function renderRoomBar(info) {
+  const bar = $("#room-bar"), btn = $("#room-btn");
+  if (!info.room) { bar.hidden = true; btn.hidden = true; return; }
+  const role = roomSessions.get(info.contact.pubKey);
+  btn.hidden = !role;
+  btn.textContent = "Sign out";
+  bar.hidden = role && role !== "guest";
+  $("#room-text").textContent = role === "guest"
+    ? "Signed in read-only. You'll receive this room's posts, but it won't accept yours."
+    : "Not signed in. A room only accepts posts from, and sends new posts to, people who have signed in.";
+  $("#room-signin").textContent = role === "guest" ? "Sign in again" : "Sign in";
+}
+
+function openRoomDialog(contact) {
+  roomDialogFor = contact;
+  const saved = roomPasswords()[contact.pubKey];
+  $("#room-title").textContent = `Sign in to ${contact.name}`;
+  $("#room-pw").value = saved ?? "";
+  $("#room-remember").checked = saved != null;
+  $("#room-status").textContent = "";
+  $("#room-status").className = "small";
+  $("#room-go").disabled = false;
+  $("#room-dialog").showModal();
+  $("#room-pw").focus();
+}
+
+// Sends the login and waits for the room's answer. Resolves with the role.
+function waitForLogin(prefix, ms) {
+  return new Promise((resolve, reject) => {
+    pendingLogins.get(prefix)?.reject(new Error("Superseded"));
+    const timer = setTimeout(() => {
+      pendingLogins.delete(prefix);
+      reject(new Error("No answer from the room. Check the password, or try again: the room may be out of range."));
+    }, ms);
+    pendingLogins.set(prefix, { resolve, reject, timer });
+  });
+}
+
+function onLogin(r) {
+  const p = pendingLogins.get(r.prefix);
+  if (!p) return;
+  pendingLogins.delete(r.prefix);
+  clearTimeout(p.timer);
+  if (r.ok) p.resolve(r.role);
+  else p.reject(new Error("The room refused the password"));
+}
+
+async function signIn(contact, password, { quiet = false } = {}) {
+  if (!comp.connected) throw new Error("Connect the radio first");
+  const prefix = contact.pubKey.substring(0, 12);
+  let role;
+  try {
+    const { timeoutMs } = await comp.sendLogin(contact.pubKey, password);
+    role = await waitForLogin(prefix, Math.max(timeoutMs * 1.5, 8000) + 4000);
+  } catch (e) {
+    if (quiet) { toast(`${contact.name}: couldn't sign in automatically. ${e.message}`); return null; }
+    throw e;
+  }
+  roomSessions.set(contact.pubKey, role);
+  if (current === dmConv(contact.pubKey)) renderHead();
+  renderLists();
+  toast(`${contact.name}: ${role === "guest" ? "signed in read-only" : role === "admin" ? "signed in as admin" : "signed in"}`);
+  drain();   // the room starts sending posts
+  return role;
+}
+
+$("#room-signin").addEventListener("click", () => {
+  const info = convInfo(current);
+  if (info.room) openRoomDialog(info.contact);
+});
+$("#room-btn").addEventListener("click", async () => {
+  const info = convInfo(current);
+  if (!info.room) return;
+  try { if (comp.connected) await comp.logout(info.contact.pubKey); } catch {}
+  roomSessions.delete(info.contact.pubKey);
+  renderHead();
+  renderLists();
+  toast(`Signed out of ${info.contact.name}`);
+});
+$("#room-close").addEventListener("click", () => $("#room-dialog").close());
+$("#room-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const contact = roomDialogFor;
+  if (!contact) return;
+  const pw = $("#room-pw").value;
+  const st = $("#room-status");
+  st.className = "small";
+  st.textContent = "Signing in… (a room far away can take a while to answer)";
+  $("#room-go").disabled = true;
+  try {
+    await signIn(contact, pw);
+    const saved = roomPasswords();
+    if ($("#room-remember").checked) saved[contact.pubKey] = pw; else delete saved[contact.pubKey];
+    store.set(`${dev}:roompw`, saved);
+    $("#room-dialog").close();
+  } catch (err) {
+    st.className = "small err";
+    st.textContent = err.message;
+  } finally {
+    $("#room-go").disabled = false;
+  }
+});
 
 // ---------------------------------------------------------------- nodes and map
 
@@ -698,10 +833,11 @@ function showNode(pubKey) {
       </dl>
       <div class="actions">
         ${c.type === ADV_TYPE.CHAT ? `<button class="primary" id="node-msg">Message</button>` : ""}
+        ${c.type === ADV_TYPE.ROOM ? `<button class="primary" id="node-msg">Open room</button>` : ""}
         ${hasLoc(c) ? `<button id="node-map">Show on map</button>` : ""}
         <button id="node-copy">Copy key</button>
       </div>
-      ${c.type === ADV_TYPE.ROOM ? `<p class="muted small">Room servers need a login, which this page doesn't do yet. Use the phone app to join.</p>` : ""}
+      ${c.type === ADV_TYPE.ROOM ? `<p class="muted small">${roomSessions.has(c.pubKey) ? `Signed in (${ROLE_TEXT[roomSessions.get(c.pubKey)]}).` : "Not signed in."}</p>` : ""}
       ${c.type === ADV_TYPE.REPEATER ? `<p class="muted small">Repeater admin (login, stats, settings) isn't in this page yet.</p>` : ""}
     </div>`;
   $("#node-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); });
@@ -768,8 +904,8 @@ async function updateMap() {
         const d = document.createElement("div");
         d.innerHTML = `<strong>${esc(c.name)}</strong><br>${TYPE_NAMES[c.type] || "Node"} · ${hopsText(c)}<br>heard ${ago(c.lastAdvert)}${self && hasLoc(self) ? `<br>${distance(self, c)} away` : ""}<br>`;
         const b = document.createElement("button");
-        b.textContent = c.type === ADV_TYPE.CHAT ? "Message" : "Details";
-        b.onclick = () => (c.type === ADV_TYPE.CHAT ? openConv(dmConv(c.pubKey)) : (setTab("nodes"), showNode(c.pubKey), $("#app").classList.add("in-conv")));
+        b.textContent = c.type === ADV_TYPE.CHAT ? "Message" : c.type === ADV_TYPE.ROOM ? "Open room" : "Details";
+        b.onclick = () => (c.type === ADV_TYPE.CHAT || c.type === ADV_TYPE.ROOM ? openConv(dmConv(c.pubKey)) : (setTab("nodes"), showNode(c.pubKey), $("#app").classList.add("in-conv")));
         d.appendChild(b);
         return d;
       });
@@ -806,6 +942,11 @@ async function focusOnMap(pubKey) {
 function openConv(conv) {
   if (tab !== "chats") setTab("chats");
   current = conv;
+  const info = convInfo(conv);
+  if (info.room && comp.connected && !roomSessions.has(info.contact.pubKey)) {
+    const pw = roomPasswords()[info.contact.pubKey];
+    if (pw != null) signIn(info.contact, pw, { quiet: true });
+  }
   setReply(null);
   showConv(conv);
   markRead(conv);
@@ -834,9 +975,9 @@ function renderHead() {
   const info = convInfo(current);
   $("#conv-title").textContent = info.name;
   const av = $("#conv-avatar");
-  av.className = "avatar" + (info.channel ? " ch" : "");
-  av.setAttribute("style", avatarStyle(info.name, current.substring(2)));
-  av.innerHTML = info.channel ? "#" : initial(info.name);
+  av.className = "avatar" + (info.channel ? " ch" : info.room ? " t3" : "");
+  av.setAttribute("style", info.room ? `background:${TYPE_COLORS[3]}` : avatarStyle(info.name, current.substring(2)));
+  av.innerHTML = info.channel ? "#" : info.room ? "⌂" : initial(info.name);
   let sub = "";
   if (info.channel) sub = info.ch ? (info.ch.name.toLowerCase() === "public" ? "Public channel" : "Channel") : "No longer on the radio";
   else if (info.contact) {
@@ -845,7 +986,9 @@ function renderHead() {
     sub = (hops == null ? "No path yet (messages flood)" : hops === 0 ? "Direct" : `${hops} hop${hops === 1 ? "" : "s"}`);
     if (c.lastAdvert) sub += ` · heard ${when(c.lastAdvert * 1000)}`;
   } else sub = "Not in the radio's contacts";
+  if (info.room) sub = `Room · ${ROLE_TEXT[roomSessions.get(info.contact.pubKey)] || "not signed in"} · ${sub}`;
   $("#conv-sub").textContent = sub;
+  renderRoomBar(info);
   const m = isConvMuted(current);
   const mb = $("#mute-btn");
   mb.textContent = m ? "🔕" : "🔔";
@@ -891,7 +1034,8 @@ function renderMsgs(scrollToEnd = false) {
   const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const all = msgs.get(current) || [];
   const l = all.slice(-MAX_RENDERED);
-  const isCh = isChannelConv(current);
+  const isCh = isGroupConv(current);
+  const isRoomConv = convInfo(current).room;
   const parts = [];
   let lastDay = "", lastWho = null;
   l.forEach((m, k) => {
@@ -914,8 +1058,7 @@ function renderMsgs(scrollToEnd = false) {
       <div class="bubble-wrap">
         <div class="bubble">${quote != null ? `<div class="quote" data-quote>${esc(T.oneLine(quote, 80))}</div>` : ""}${richText(body)}<div class="meta">${time}${st ? " · " + st : ""}${m.out ? repeatBadge(m) : ""}</div></div>
         <div class="acts">
-          ${QUICK_REACTIONS.map((e) => `<button data-react="${e}" title="React ${e}">${e}</button>`).join("")}
-          <button data-more title="More reactions" aria-label="More reactions">+</button>
+          ${isRoomConv ? "" : QUICK_REACTIONS.map((e) => `<button data-react="${e}" title="React ${e}">${e}</button>`).join("") + `<button data-more title="More reactions" aria-label="More reactions">+</button>`}
           <button data-reply title="Reply">↩</button>
           ${isCh && !m.out && T.canMention(m.sender) ? `<button data-mention title="Mention ${esc(m.sender)}">@</button>` : ""}
           ${isCh && !m.out && m.sender ? `<button data-mute-person title="${isPersonMuted(m.sender) ? "Unmute" : "Mute"} ${esc(m.sender)} in all channels">${isPersonMuted(m.sender) ? "🔔" : "🔕"}</button>` : ""}
