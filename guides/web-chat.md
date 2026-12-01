@@ -71,11 +71,38 @@ session.
 - **Nodes** lists everything the radio knows: contacts, repeaters, rooms and
   sensors, with filters, hop counts and when each was last heard. Click one
   for its route (with repeater names), location, distance from your radio
-  and key, and **Message** for contacts. Repeater admin isn't in this
-  page yet; use the phone app for that.
+  and key, and **Message** for contacts. Repeaters can be signed in
+  to for neighbours, link quality and the command line (below).
 - **Map** shows every node that shares a location, coloured by type, and
   your radio if it has a location set. It uses Leaflet and OpenStreetMap
   tiles, loaded only when you open the map.
+
+## Repeaters: sign-in, neighbours, link quality, command line
+
+Open a repeater from **Nodes**.
+
+- **Sign in…** with the admin password opens the **command line**: type a
+  command (`ver`, `clock`, `neighbors`, `get name`, …) and the repeater's
+  reply appears below it. A blank or guest password signs in read-only: no
+  command line, but enough for neighbours. A repeater says nothing when it
+  refuses a password, so a wrong one looks like no reply.
+- **Fetch neighbours** reads the repeater's table of other repeaters it hears
+  directly, with the SNR it hears them at (signing in first with the saved
+  password, or a blank one). Each row shows **both directions** of the link:
+  how this repeater hears the neighbour, and how the neighbour hears this
+  repeater. The second one comes from the neighbour's own table, so it shows
+  once that has been fetched too (there's a **Fetch** button on the row).
+- Quality bands follow LoRa's limits: Strong (≥ 5 dB), Good (≥ 0), Fair
+  (≥ −7), Weak (≥ −15), Marginal (below).
+- The **Map** draws a line between repeaters for each link: solid and
+  coloured by the weaker direction when both directions are known, dashed
+  when only one is. Hover a line for both readings. Untick **Links** to hide
+  them.
+
+Neighbour tables are kept in the browser (for every radio, since they're
+facts about the mesh), stamped with when they were fetched, and replaced
+when fetched again. A table lists repeaters only, by key prefix, as the
+repeater reports it. The command-line history is kept per repeater.
 
 ## Sounds, notifications and muting
 

@@ -119,7 +119,9 @@ binary protocol over Web Serial). `chat.html` (a chat client for any companion
 over Web Serial or Web Bluetooth: `companion.js` protocol, `meshtext.js`
 reactions/replies/mentions ported from the phone app and `KissText.h`, keep
 them in step; `sounds.js` Web Audio alerts; `repeats.js` heard repeats from the RX log,
-after the phone app's MessageRepeats.kt; nodes tab and a map with Leaflet
+after the phone app's MessageRepeats.kt; `neighbours.js` repeater neighbour tables
+(REQ_TYPE_GET_NEIGHBOURS via CMD_SEND_BINARY_REQ) and two-way link quality,
+after NeighbourLinks.kt; room/repeater sign-in and a repeater CLI; nodes tab and a map with Leaflet
 from unpkg, lazy-loaded; history in IndexedDB per radio, settings and mutes
 in localStorage). `theme.js` (in every page's head) adds the Auto/Light/Dark
 toggle: dark colours sit under both the system media query (unless

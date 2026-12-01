@@ -2,7 +2,8 @@
 // Bluetooth, with reactions, replies and mentions in the phone apps' text
 // formats (see meshtext.js). History is kept in IndexedDB, per radio.
 
-import { Companion, PUSH, ADV_TYPE, hasBluetooth, hex, parseLogin } from "./companion.js";
+import { Companion, PUSH, ADV_TYPE, TXT_TYPE, hasBluetooth, hex, parseLogin, parseBinaryResponse } from "./companion.js";
+import * as N from "./neighbours.js";
 import { hasSerial, toast } from "./serial.js";
 import * as T from "./meshtext.js";
 import { SOUNDS, play, unlock } from "./sounds.js";
@@ -35,6 +36,9 @@ let recentSent = [];             // { msg, at, conv, pubKey? } of the last minut
 let chanHashes = new Map();      // channel secret -> SHA-256(secret)[0]
 const roomSessions = new Map();  // room public key -> "admin" | "member" | "guest" (this page's sign-ins)
 const pendingLogins = new Map(); // 6-byte key prefix (hex) -> { resolve, reject, timer }
+const pendingReqs = new Map();   // binary request tag (hex) -> { resolve, reject, timer }
+let nbrTables = {};              // repeater key -> { at, total, entries }: mesh facts, shared by every radio
+const fetching = new Set();      // repeater keys with a neighbour fetch running
 
 // Conversation keys: "c:<channel secret hex>" or "d:<first 6 bytes of the contact's key, hex>"
 const chanConv = (c) => "c:" + c.secret;
@@ -95,6 +99,7 @@ async function loadDevice(device) {
   lastRead = store.get(`${dev}:read`, {});
   self = store.get(`${dev}:self`, null);
   mutes = Object.assign({ convs: [], people: [] }, store.get(`${dev}:mutes`, {}));
+  nbrTables = store.get("nbrs", {});
   // rooms keep a sign-in on their side (their ACL), so it outlives a refresh
   roomSessions.clear();
   for (const [k, v] of Object.entries(store.get(`${dev}:rooms`, {}))) roomSessions.set(k, v);
@@ -375,6 +380,7 @@ comp.onPush = (f) => {
     case PUSH.SEND_CONFIRMED: onAck(hex(f.subarray(1, 5))); break;
     case PUSH.LOG_RX_DATA: onRxLog(f.subarray(3)); break;
     case PUSH.LOGIN_SUCCESS: case PUSH.LOGIN_FAIL: onLogin(parseLogin(f)); break;
+    case PUSH.BINARY_RESPONSE: onBinaryResponse(parseBinaryResponse(f)); break;
     case PUSH.ADVERT: case PUSH.NEW_ADVERT: case PUSH.PATH_UPDATED: case PUSH.CONTACT_DELETED:
       reloadContactsSoon(); break;
   }
@@ -390,6 +396,7 @@ async function onIncoming(m) {
     conv = chanConv(ch);
     sender = m.sender;
   } else {
+    if (m.type === TXT_TYPE.CLI) { onCliReply(m.prefix, m.text); return; }
     conv = dmConv(m.prefix);
     sender = contactByPrefix(m.prefix)?.name || "";
     if (m.author) {
@@ -737,7 +744,16 @@ function renderRoomBar(info) {
 function openRoomDialog(contact) {
   roomDialogFor = contact;
   const saved = roomPasswords()[contact.pubKey];
+  const isRoom = contact.type === ADV_TYPE.ROOM;
   $("#room-title").textContent = `Sign in to ${contact.name}`;
+  $("#room-about").textContent = isRoom
+    ? "A room only accepts posts from, and sends new posts to, people who have signed in."
+    : "The admin password opens the command line. A blank or guest password signs in read-only, which is enough to fetch neighbours.";
+  $("#room-pw-label").textContent = isRoom ? "Room password" : "Password";
+  $("#room-hint").textContent = isRoom
+    ? 'Rooms often keep the default room password, "hello", unless the owner changed it.'
+    : "A repeater doesn't answer a password it refuses, so a wrong one looks like no reply.";
+  $("#room-remember-text").textContent = isRoom ? "Remember on this computer and sign in when I open the room" : "Remember on this computer";
   $("#room-pw").value = saved ?? "";
   $("#room-remember").checked = saved != null;
   $("#room-status").textContent = "";
@@ -779,12 +795,14 @@ async function signIn(contact, password, { quiet = false } = {}) {
     if (quiet) { toast(`${contact.name}: couldn't sign in automatically. ${e.message}`); return null; }
     throw e;
   }
+  if (contact.type !== ADV_TYPE.ROOM && role !== "admin") role = "guest";   // below admin a repeater offers no CLI
   roomSessions.set(contact.pubKey, role);
   saveRoomSessions();
   if (current === dmConv(contact.pubKey)) renderHead();
   renderLists();
-  toast(`${contact.name}: ${role === "guest" ? "signed in read-only" : role === "admin" ? "signed in as admin" : "signed in"}`);
-  drain();   // the room starts sending posts
+  if (openNode === contact.pubKey && !$("#node-view").hidden) showNode(contact.pubKey);
+  if (!quiet || contact.type === ADV_TYPE.ROOM) toast(`${contact.name}: ${role === "guest" ? "signed in read-only" : role === "admin" ? "signed in as admin" : "signed in"}`);
+  if (contact.type === ADV_TYPE.ROOM) drain();   // the room starts sending posts
   return role;
 }
 
@@ -897,17 +915,20 @@ function renderNodes() {
 function showNode(pubKey) {
   const c = contacts.find((x) => x.pubKey === pubKey);
   if (!c) { openNode = null; showMain("empty"); return; }
+  const keepCli = openNode === pubKey ? $("#cli-input")?.value : "";
   openNode = pubKey;
   saveView();
   showMain("node");
   const route = c.outPath?.length
     ? `${hopsText(c)} via ${c.outPath.map((h) => esc(relayName(h))).join(" → ")}`
     : hopsText(c) === "flood" ? "No path yet: messages flood" : hopsText(c);
+  const isRep = c.type === ADV_TYPE.REPEATER, isRoom = c.type === ADV_TYPE.ROOM;
+  const role = roomSessions.get(c.pubKey);
   $("#node-view").innerHTML = `
     <div class="conv-head">
       <button class="icon-btn back" id="node-back" aria-label="Back">←</button>
       ${nodeAvatar(c)}
-      <div class="grow"><div class="conv-title">${esc(c.name)}</div><div class="muted small">${TYPE_NAMES[c.type] || "Node"}</div></div>
+      <div class="grow"><div class="conv-title">${esc(c.name)}</div><div class="muted small">${TYPE_NAMES[c.type] || "Node"}${role ? ` · ${role === "admin" ? "signed in as admin" : isRoom ? ROLE_TEXT[role] : "signed in read-only"}` : ""}</div></div>
     </div>
     <div class="node-body">
       <dl class="kv">
@@ -919,20 +940,178 @@ function showNode(pubKey) {
       </dl>
       <div class="actions">
         ${c.type === ADV_TYPE.CHAT ? `<button class="primary" id="node-msg">Message</button>` : ""}
-        ${c.type === ADV_TYPE.ROOM ? `<button class="primary" id="node-msg">Open room</button>` : ""}
+        ${isRoom ? `<button class="primary" id="node-msg">Open room</button>` : ""}
+        ${isRep || isRoom ? (role ? `<button id="node-signout">Sign out</button>` : `<button id="node-signin">Sign in…</button>`) : ""}
         ${hasLoc(c) ? `<button id="node-map">Show on map</button>` : ""}
         <button id="node-copy">Copy key</button>
       </div>
-      ${c.type === ADV_TYPE.ROOM ? `<p class="muted small">${roomSessions.has(c.pubKey) ? `Signed in (${ROLE_TEXT[roomSessions.get(c.pubKey)]}).` : "Not signed in."}</p>` : ""}
-      ${c.type === ADV_TYPE.REPEATER ? `<p class="muted small">Repeater admin (login, stats, settings) isn't in this page yet.</p>` : ""}
+      ${isRep ? neighboursHtml(c) : ""}
+      ${isRep || isRoom ? cliHtml(c, role) : ""}
     </div>`;
   $("#node-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); });
   $("#node-msg")?.addEventListener("click", () => openConv(dmConv(c.pubKey)));
   $("#node-map")?.addEventListener("click", () => { setTab("map"); focusOnMap(c.pubKey); });
+  $("#node-signin")?.addEventListener("click", () => openRoomDialog(c));
+  $("#node-signout")?.addEventListener("click", async () => {
+    try { if (comp.connected) await comp.logout(c.pubKey); } catch {}
+    roomSessions.delete(c.pubKey);
+    saveRoomSessions();
+    showNode(c.pubKey);
+  });
   $("#node-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(c.pubKey); toast("Key copied"); } catch { toast("Couldn't copy"); }
   });
+  $("#nbr-fetch")?.addEventListener("click", () => fetchNeighbours(c));
+  document.querySelectorAll("#node-view [data-fetch]").forEach((b) => b.addEventListener("click", () => {
+    const other = contacts.find((x) => x.pubKey === b.dataset.fetch);
+    if (other) fetchNeighbours(other);
+  }));
+  document.querySelectorAll("#node-view [data-goto]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); showNode(a.dataset.goto); }));
+  const form = $("#cli-form");
+  if (form) {
+    form.addEventListener("submit", (e) => { e.preventDefault(); runCli(c, $("#cli-input").value); });
+    const out = $("#cli-out");
+    out.scrollTop = out.scrollHeight;
+    if (keepCli) $("#cli-input").value = keepCli;
+  }
   if (tab === "nodes") renderNodes();
+}
+
+// ---------------------------------------------------------------- neighbours and links
+
+const saveNbrs = () => store.set("nbrs", nbrTables);
+
+function qualityBadge(r) {
+  if (!r) return "";
+  const q = N.quality(r.snr);
+  return `<span class="q" style="background:${q.color}" title="${q.label}">${N.snrText(r.snr)}</span> <span class="muted small">${q.label} · ${agoSecs(r.ago)}</span>`;
+}
+const agoSecs = (s) => s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+
+// this repeater's table, with the other direction from each neighbour's own table
+function neighboursHtml(c) {
+  const t = nbrTables[c.pubKey];
+  const busy = fetching.has(c.pubKey);
+  const head = `<h3>Neighbours ${t ? `<span class="muted small">collected ${agoSecs((Date.now() - t.at) / 1000)}${t.entries.length < t.total ? `, ${t.entries.length} of ${t.total}` : ""}</span>` : ""}
+    <button id="nbr-fetch" ${busy || !comp.connected ? "disabled" : ""}>${busy ? "Fetching…" : t ? "Fetch again" : "Fetch neighbours"}</button></h3>
+    <p class="muted small">Other repeaters this one heard directly, and how well. The return direction shows once that
+      neighbour's own table has been fetched. ${roomSessions.has(c.pubKey) ? "" : "Fetching signs in first (saved password, or blank for read-only)."}</p>`;
+  if (!t) return `<div class="node-section">${head}</div>`;
+  if (!t.entries.length) return `<div class="node-section">${head}<p class="muted">It reported no neighbours.</p></div>`;
+  const rows = [...t.entries].sort((x, y) => y.snr - x.snr).map((e) => {
+    const m = N.resolve(e.prefix, contacts);
+    const other = m.length === 1 ? m[0] : null;
+    const name = other ? `<a href="#" data-goto="${other.pubKey}">${esc(other.name)}</a>` : m.length > 1 ? `${e.prefix} <span class="muted small">(${m.length} matches)</span>` : `${e.prefix} <span class="muted small">(unknown)</span>`;
+    const heard = { snr: e.snr, ago: N.agoNow(e, t) };
+    let back = `<span class="q-none">unknown</span>`;
+    if (other) {
+      const ot = nbrTables[other.pubKey];
+      const r = ot?.entries.find((x) => c.pubKey.startsWith(x.prefix));
+      if (r) back = qualityBadge({ snr: r.snr, ago: N.agoNow(r, ot) });
+      else if (ot) back = `<span class="q-none">not in ${esc(other.name)}'s table</span>`;
+      else if (other.type === ADV_TYPE.REPEATER) back = `<span class="q-none">not fetched <button data-fetch="${other.pubKey}" ${fetching.has(other.pubKey) || !comp.connected ? "disabled" : ""}>Fetch</button></span>`;
+    }
+    return `<tr><td>${name}</td><td>${qualityBadge(heard)}</td><td>${back}</td></tr>`;
+  }).join("");
+  return `<div class="node-section">${head}
+    <table class="nbr-table"><thead><tr><th>Neighbour</th><th>${esc(c.name)} hears it</th><th>It hears ${esc(c.name)}</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+function waitForReq(tag, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pendingReqs.delete(tag); reject(new Error("No reply from the node: is it in range?")); }, ms);
+    pendingReqs.set(tag, { resolve, reject, timer });
+  });
+}
+
+function onBinaryResponse(r) {
+  const p = pendingReqs.get(r.tag);
+  if (!p) return;
+  pendingReqs.delete(r.tag);
+  clearTimeout(p.timer);
+  p.resolve(r.body);
+}
+
+// Signs in when needed (saved password, else blank for read-only), then
+// reads the whole table page by page. A first page replaces what's stored:
+// the firmware never expires a row, so merging would keep stale links.
+async function fetchNeighbours(c) {
+  if (!comp.connected) { toast("Connect the radio first"); return; }
+  if (fetching.has(c.pubKey)) return;
+  fetching.add(c.pubKey);
+  const refresh = () => { if (openNode && !$("#node-view").hidden) showNode(openNode); if (tab === "map" && map) updateMap(); };
+  refresh();
+  try {
+    if (!roomSessions.has(c.pubKey)) {
+      const pw = roomPasswords()[c.pubKey] ?? "";
+      try { await signIn(c, pw); }
+      catch (e) {
+        throw new Error(pw ? `No answer to the saved password. ${e.message}` :
+          "No answer to a blank password. A repeater stays silent when it refuses one, so it may want a guest password (Sign in…), or be out of reach.");
+      }
+    }
+    const table = { at: Date.now(), total: 0, entries: [] };
+    for (let page = 0; page < 6; page++) {
+      const { tag, timeoutMs } = await comp.sendBinaryReq(c.pubKey, N.requestPayload(table.entries.length));
+      const body = await waitForReq(tag, Math.max(timeoutMs * 1.5, 8000) + 4000);
+      const r = N.parseReply(body);
+      if (!r) throw new Error("The node's reply wasn't a neighbour table");
+      if (!r.entries.length && page === 0 && r.total > 0) throw new Error(`The node says it knows ${r.total} neighbours but returned none`);
+      table.total = r.total;
+      table.entries.push(...r.entries);
+      if (!r.entries.length || table.entries.length >= r.total) break;
+    }
+    nbrTables[c.pubKey] = table;
+    saveNbrs();
+    toast(`${c.name}: ${table.entries.length ? `${table.entries.length} neighbour${table.entries.length === 1 ? "" : "s"}` : "no neighbours"}`);
+  } catch (e) {
+    toast(`${c.name}: ${e.message}`);
+  } finally {
+    fetching.delete(c.pubKey);
+    refresh();
+  }
+}
+
+// ---------------------------------------------------------------- CLI
+
+const cliLog = (key) => store.get(`${dev}:cli:${key}`, []);
+function cliAppend(key, dir, text) {
+  const log = cliLog(key);
+  log.push({ at: Date.now(), dir, text });
+  store.set(`${dev}:cli:${key}`, log.slice(-300));
+}
+
+function cliHtml(c, role) {
+  const lines = cliLog(c.pubKey).map((l) => l.dir === "out" ? `<span class="cmd">&gt; ${esc(l.text)}</span>` : l.dir === "err" ? `<span class="err">${esc(l.text)}</span>` : esc(l.text)).join("\n");
+  const can = role === "admin" && comp.connected;
+  return `<div class="node-section">
+    <h3>Command line</h3>
+    ${role === "admin" ? "" : `<p class="muted small">Sign in with the admin password to send commands. ${role ? "This session is read-only." : ""}</p>`}
+    <pre class="cli-out" id="cli-out">${lines || '<span class="muted">Try "ver", "clock", "neighbors" or "get name".</span>'}</pre>
+    <form class="cli-row" id="cli-form">
+      <input id="cli-input" autocomplete="off" spellcheck="false" placeholder="${can ? "command" : "not signed in as admin"}" ${can ? "" : "disabled"}>
+      <button class="primary" ${can ? "" : "disabled"}>Send</button>
+    </form>
+  </div>`;
+}
+
+async function runCli(c, cmd) {
+  cmd = cmd.trim();
+  if (!cmd) return;
+  cliAppend(c.pubKey, "out", cmd);
+  $("#cli-input").value = "";
+  try { await comp.sendCli(c.pubKey, cmd); }
+  catch (e) { cliAppend(c.pubKey, "err", e.message); }
+  showNode(c.pubKey);
+  $("#cli-input")?.focus();
+}
+
+function onCliReply(prefix, text) {
+  const c = contactByPrefix(prefix);
+  if (!c) return;
+  cliAppend(c.pubKey, "in", text);
+  if (openNode === c.pubKey && !$("#node-view").hidden) { showNode(c.pubKey); $("#cli-input")?.focus(); }
 }
 
 function distance(a, b) {
@@ -973,7 +1152,9 @@ async function updateMap() {
     legend.onAdd = () => {
       const d = L.DomUtil.create("div", "map-legend");
       d.innerHTML = [["self", "This radio"], [1, "Contact"], [2, "Repeater"], [3, "Room"], [4, "Sensor"]]
-        .map(([t, l]) => `<div><i style="background:${TYPE_COLORS[t]}"></i>${l}</div>`).join("");
+        .map(([t, l]) => `<div><i style="background:${TYPE_COLORS[t]}"></i>${l}</div>`).join("")
+        + `<div style="margin-top:4px"><strong>Links</strong> (weaker direction; dashed = one way)</div>`
+        + N.QUALITY.map((q) => `<div><i style="background:${q.color};border-radius:2px;height:4px"></i>${q.label}</div>`).join("");
       return d;
     };
     legend.addTo(map);
@@ -998,6 +1179,7 @@ async function updateMap() {
     m.addTo(mapLayer);
     mapMarkers.set(c.pubKey, m);
   }
+  if ($("#map-links").checked) drawLinks(L);
   if (self && hasLoc(self)) {
     L.circleMarker([self.lat, self.lon], { radius: 9, color: "#fff", weight: 3, fillColor: TYPE_COLORS.self, fillOpacity: 1 })
       .bindTooltip(`${esc(self.name)} (this radio)`).addTo(mapLayer);
@@ -1005,6 +1187,20 @@ async function updateMap() {
   const total = contacts.filter(hasLoc).length;
   $("#map-sub").textContent = `${nodes.length} of ${contacts.length} nodes shown${total < contacts.length ? `; ${contacts.length - total} share no location` : ""}`;
   if (!mapFitted) { fitMap(); mapFitted = true; }
+}
+
+// lines between repeaters with fetched neighbour tables: solid when both
+// directions are known (coloured by the weaker), dashed for one direction
+function drawLinks(L) {
+  for (const l of N.links(nbrTables, contacts)) {
+    if (!hasLoc(l.a) || !hasLoc(l.b)) continue;
+    const both = l.ab && l.ba;
+    const q = N.linkQuality(l);
+    const dir = (from, to, r) => r ? `${esc(from.name)} → ${esc(to.name)}: ${N.snrText(r.snr)} (${N.quality(r.snr).label})` : `${esc(from.name)} → ${esc(to.name)}: not measured`;
+    L.polyline([[l.a.lat, l.a.lon], [l.b.lat, l.b.lon]], { color: q.color, weight: both ? 4 : 3, opacity: 0.85, dashArray: both ? null : "6 6" })
+      .bindTooltip(`${dir(l.a, l.b, l.ab)}<br>${dir(l.b, l.a, l.ba)}`, { sticky: true })
+      .addTo(mapLayer);
+  }
 }
 
 function fitMap() {
@@ -1354,6 +1550,7 @@ $("#search").addEventListener("input", () => { renderLists(); if (tab === "map")
 document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
 $("#map-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); });
 $("#map-fit").addEventListener("click", () => fitMap());
+$("#map-links").addEventListener("change", () => updateMap());
 $("#mute-btn").addEventListener("click", () => current && toggleConvMute(current));
 // browsers allow sound only after the person has used the page
 document.addEventListener("pointerdown", unlock, { once: true, capture: true });
