@@ -81,9 +81,14 @@
           <div class="conv-title" id="conv-title"></div>
           <div class="muted small" id="conv-sub"></div>
         </div>
+        <button id="room-btn" hidden></button>
         <button class="icon-btn" id="mute-btn" aria-pressed="false"></button>
       </div>
       <div class="msgs" id="msgs" tabindex="-1"></div>
+      <div class="room-bar" id="room-bar" hidden>
+        <span class="grow" id="room-text"></span>
+        <button class="primary" id="room-signin">Sign in</button>
+      </div>
       <div class="composer">
         <div class="reply-bar" id="reply-bar" hidden>
           <div class="grow"><div class="reply-to" id="reply-to"></div><div class="reply-snip" id="reply-snip"></div></div>
@@ -101,6 +106,18 @@
 </div>
 
 <div class="emoji-pop" id="emoji-pop" hidden></div>
+
+<dialog class="settings" id="room-dialog">
+  <form id="room-form">
+    <div class="settings-head"><h2 id="room-title">Sign in</h2><button type="button" class="icon-btn" id="room-close" aria-label="Close">✕</button></div>
+    <p class="muted small">A room only accepts posts from, and sends new posts to, people who have signed in.</p>
+    <div class="field"><label for="room-pw">Room password</label><input id="room-pw" type="password" maxlength="15" autocomplete="off"></div>
+    <p class="muted small">Rooms often keep the default room password, "hello", unless the owner changed it.</p>
+    <label class="check"><input type="checkbox" id="room-remember"> Remember on this computer and sign in when I open the room</label>
+    <p class="small" id="room-status" role="status"></p>
+    <div class="actions"><button type="submit" class="primary" id="room-go">Sign in</button></div>
+  </form>
+</dialog>
 
 <dialog class="settings" id="settings">
   <form method="dialog">

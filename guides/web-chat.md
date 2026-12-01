@@ -15,6 +15,22 @@ Edge (Windows, Mac, Linux or ChromeOS) and nothing to install.
 Only one app can use the radio at a time: close the phone app's connection
 first.
 
+**Reconnecting.** The page remembers the last radio. After a refresh it
+reconnects to a USB radio by itself, and when a USB radio is unplugged and
+plugged back in (or reboots) it reconnects as soon as the port is back.
+A dropped Bluetooth link is retried for a few minutes. After a refresh,
+Bluetooth needs a click on **Bluetooth** again, unless the browser supports
+reconnecting to known devices. **⋯ → Disconnect** stops all of this until
+you connect again.
+
+**What's kept in the browser** (per radio, so two radios never mix):
+messages with their reactions, delivery state and heard repeats; contacts,
+repeaters, rooms and channels as last read from the radio; room sign-ins;
+unread markers, mutes and sound settings; and the tab and conversation you
+had open. All of it is readable with no radio connected. The page asks the
+browser to keep this data rather than clear it to save space. Clearing the
+site's data in the browser deletes it.
+
 ## What it does
 
 - Channels and direct messages from the radio's contacts, with unread counts.
@@ -39,16 +55,24 @@ first.
   that none happened: a node that relayed it away from you can't be heard.
 - The byte counter appears near the limit: a channel post also carries
   "your name: ", and a reply's quote counts too.
-- History is kept in this browser, separately for each radio, and is readable
-  offline.
+
+## Room servers
+
+Rooms are listed under **Rooms** in Chats. A room only accepts posts from, and
+sends new posts to, people who have signed in, so open it and click **Sign
+in**. Many rooms keep the default password, "hello". Tick **Remember** to sign
+in automatically whenever you open the room. Posts show who wrote them.
+Reactions aren't offered in rooms. A read-only (guest) sign-in receives posts,
+but the room won't accept yours. **Sign out** in the room's header ends the
+session.
 
 ## Nodes and map
 
 - **Nodes** lists everything the radio knows: contacts, repeaters, rooms and
   sensors, with filters, hop counts and when each was last heard. Click one
   for its route (with repeater names), location, distance from your radio
-  and key, and **Message** for contacts. Room login and repeater admin
-  aren't in this page yet; use the phone app for those.
+  and key, and **Message** for contacts. Repeater admin isn't in this
+  page yet; use the phone app for that.
 - **Map** shows every node that shares a location, coloured by type, and
   your radio if it has a location set. It uses Leaflet and OpenStreetMap
   tiles, loaded only when you open the map.

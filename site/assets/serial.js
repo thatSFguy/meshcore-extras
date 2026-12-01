@@ -16,8 +16,10 @@ class SerialBase {
 
   get connected() { return this.port !== null; }
 
-  async connect(baudRate = 115200) {
-    const port = await navigator.serial.requestPort();
+  // port: one the browser already granted (navigator.serial.getPorts()),
+  // to reconnect without the picker; otherwise the picker asks
+  async connect(baudRate = 115200, port = null) {
+    port ??= await navigator.serial.requestPort();
     await port.open({ baudRate });
     this.port = port;
     navigator.serial.addEventListener("disconnect", this._onDisc = (e) => {
