@@ -95,6 +95,9 @@ async function loadDevice(device) {
   lastRead = store.get(`${dev}:read`, {});
   self = store.get(`${dev}:self`, null);
   mutes = Object.assign({ convs: [], people: [] }, store.get(`${dev}:mutes`, {}));
+  // rooms keep a sign-in on their side (their ACL), so it outlives a refresh
+  roomSessions.clear();
+  for (const [k, v] of Object.entries(store.get(`${dev}:rooms`, {}))) roomSessions.set(k, v);
   msgs = new Map();
   const all = await dbLoad(dev);
   all.sort((a, b) => a.at - b.at || a.id - b.id);
@@ -214,17 +217,31 @@ function renderMe() {
     : self ? "Offline: showing saved messages" : "Connect a companion radio";
 }
 
-async function connect(kind) {
+let connecting = false;
+let userDisconnected = false;   // Disconnect was chosen: don't reconnect by ourselves
+let reconnectTimer = null;
+
+// handle: an already-granted SerialPort / BluetoothDevice (no picker).
+// auto: a reconnect we started ourselves; failures stay quiet.
+async function connect(kind, handle = null, { auto = false } = {}) {
+  if (connecting || comp.connected) return false;
+  connecting = true;
+  clearTimeout(reconnectTimer);
+  if (auto) $("#me-sub").textContent = "Reconnecting…";
   try {
-    await comp.connect(kind);
+    await comp.connect(kind, handle);
   } catch (e) {
-    if (e?.name !== "NotFoundError") toast(e.message || "Couldn't connect");
-    return;
+    connecting = false;
+    if (!auto && e?.name !== "NotFoundError") toast(e.message || "Couldn't connect");
+    renderMe();
+    return false;
   }
+  connecting = false;
+  userDisconnected = false;
+  rememberLink();
   if (comp.self.pubKey !== dev) {
     await loadDevice(comp.self.pubKey);
-    current = null;
-    showConv(null);
+    restoreView();
   }
   self = comp.self;
   store.set(`${dev}:self`, self);
@@ -236,14 +253,78 @@ async function connect(kind) {
   } catch (e) {
     toast(e.message);
   }
+  return true;
+}
+
+// what to reconnect to after a refresh or a dropped link
+function rememberLink() {
+  const h = comp.handle;
+  const link = { kind: comp.kind };
+  if (comp.kind === "usb") { try { link.usb = h.getInfo(); } catch {} }
+  else { link.bleId = h?.id; link.name = h?.name; }
+  store.set("lastLink", link);
+  lastHandle = h;
+}
+let lastHandle = null;
+
+const sameUsb = (port, info) => {
+  try { const i = port.getInfo(); return i.usbVendorId === info?.usbVendorId && i.usbProductId === info?.usbProductId; } catch { return false; }
+};
+
+// Reconnects to the last radio without asking, when the browser still
+// allows it: USB ports stay granted to the site; Bluetooth devices only
+// where the browser has getDevices().
+async function autoConnect() {
+  try { return await tryAutoConnect(); } catch { return false; }
+}
+async function tryAutoConnect() {
+  const link = store.get("lastLink", null);
+  if (!link || comp.connected || userDisconnected) return false;
+  if (link.kind === "usb" && hasSerial) {
+    const ports = await navigator.serial.getPorts().catch(() => []);
+    const matches = ports.filter((p) => sameUsb(p, link.usb));
+    const port = matches.length === 1 ? matches[0] : ports.length === 1 ? ports[0] : null;
+    return port ? connect("usb", port, { auto: true }) : false;
+  }
+  if (link.kind === "ble" && hasBluetooth) {
+    let d = lastHandle;
+    if (!d && navigator.bluetooth.getDevices) {
+      const devs = await navigator.bluetooth.getDevices().catch(() => []);
+      d = devs.find((x) => x.id === link.bleId);
+    }
+    return d ? connect("ble", d, { auto: true }) : false;
+  }
+  return false;
+}
+
+// a dropped Bluetooth link: retry with growing gaps for a few minutes
+function scheduleReconnect(attempt = 0) {
+  if (userDisconnected || comp.connected || attempt > 8) { renderMe(); return; }
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(async () => {
+    if (!(await autoConnect())) scheduleReconnect(attempt + 1);
+  }, Math.min(2000 * 2 ** attempt, 60000));
+  $("#me-sub").textContent = "Disconnected: reconnecting…";
 }
 
 comp.onDisconnect = () => {
-  roomSessions.clear();
   for (const m of pendingAcks.values()) clearTimeout(m._timer);
   setConnected(false);
-  toast("Radio disconnected");
+  if (userDisconnected) { toast("Radio disconnected"); return; }
+  toast("Radio disconnected: will reconnect when it's back");
+  // USB comes back through the serial "connect" event; Bluetooth is retried
+  if (comp.kind === "ble") scheduleReconnect();
+  else setTimeout(() => autoConnect(), 1500);   // a port that only hiccupped
 };
+
+if (hasSerial) {
+  navigator.serial.addEventListener("connect", (e) => {
+    const link = store.get("lastLink", null);
+    if (link?.kind === "usb" && !userDisconnected && !comp.connected && sameUsb(e.target, link.usb)) {
+      setTimeout(() => connect("usb", e.target, { auto: true }), 1500);   // let the board boot
+    }
+  });
+}
 
 async function reloadLists() {
   contacts = await comp.getContacts();
@@ -637,6 +718,7 @@ function renderLists() {
 
 const ROLE_TEXT = { admin: "admin", member: "signed in", guest: "read-only" };
 const roomPasswords = () => store.get(`${dev}:roompw`, {});
+const saveRoomSessions = () => store.set(`${dev}:rooms`, Object.fromEntries(roomSessions));
 let roomDialogFor = null;   // contact the sign-in dialog is for
 
 function renderRoomBar(info) {
@@ -698,6 +780,7 @@ async function signIn(contact, password, { quiet = false } = {}) {
     throw e;
   }
   roomSessions.set(contact.pubKey, role);
+  saveRoomSessions();
   if (current === dmConv(contact.pubKey)) renderHead();
   renderLists();
   toast(`${contact.name}: ${role === "guest" ? "signed in read-only" : role === "admin" ? "signed in as admin" : "signed in"}`);
@@ -714,6 +797,7 @@ $("#room-btn").addEventListener("click", async () => {
   if (!info.room) return;
   try { if (comp.connected) await comp.logout(info.contact.pubKey); } catch {}
   roomSessions.delete(info.contact.pubKey);
+  saveRoomSessions();
   renderHead();
   renderLists();
   toast(`Signed out of ${info.contact.name}`);
@@ -767,6 +851,7 @@ const hopsText = (c) => {
 
 function setTab(t) {
   tab = t;
+  saveView();
   document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
   $("#search").placeholder = t === "chats" ? "Search" : "Search nodes";
   renderLists();
@@ -813,6 +898,7 @@ function showNode(pubKey) {
   const c = contacts.find((x) => x.pubKey === pubKey);
   if (!c) { openNode = null; showMain("empty"); return; }
   openNode = pubKey;
+  saveView();
   showMain("node");
   const route = c.outPath?.length
     ? `${hopsText(c)} via ${c.outPath.map((h) => esc(relayName(h))).join(" → ")}`
@@ -939,6 +1025,16 @@ async function focusOnMap(pubKey) {
 
 // ---------------------------------------------------------------- conversation
 
+// the open tab, conversation and node, restored after a refresh
+function saveView() { if (dev) store.set(`${dev}:view`, { tab, current, openNode }); }
+function restoreView() {
+  const v = store.get(`${dev}:view`, {});
+  current = v.current && (isChannelConv(v.current) ? convInfo(v.current).ch : true) ? v.current : null;
+  openNode = v.openNode || null;
+  setTab(["chats", "nodes", "map"].includes(v.tab) ? v.tab : "chats");
+  if (tab === "chats" && current) { markRead(current); renderLists(); }
+}
+
 function openConv(conv) {
   if (tab !== "chats") setTab("chats");
   current = conv;
@@ -949,6 +1045,7 @@ function openConv(conv) {
   }
   setReply(null);
   showConv(conv);
+  saveView();
   markRead(conv);
   renderLists();
   $("#input").focus();
@@ -1238,8 +1335,8 @@ document.addEventListener("mousedown", (e) => {
 
 // ---------------------------------------------------------------- wiring
 
-$("#connect-usb").addEventListener("click", () => connect("usb"));
-$("#connect-ble").addEventListener("click", () => connect("ble"));
+$("#connect-usb").addEventListener("click", () => { userDisconnected = false; connect("usb"); });
+$("#connect-ble").addEventListener("click", () => { userDisconnected = false; connect("ble"); });
 $("#menu-btn").addEventListener("click", () => { $("#menu").hidden = !$("#menu").hidden; });
 $("#menu").addEventListener("click", async (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;
@@ -1249,7 +1346,7 @@ $("#menu").addEventListener("click", async (e) => {
     if (act === "advert-zero") { await comp.sendAdvert(false); toast("Advert sent to nearby radios"); }
     if (act === "advert-flood") { await comp.sendAdvert(true); toast("Advert sent across the mesh"); }
     if (act === "refresh") { await reloadLists(); toast("Reloaded"); }
-    if (act === "disconnect") await comp.disconnect();
+    if (act === "disconnect") { userDisconnected = true; clearTimeout(reconnectTimer); await comp.disconnect(); }
     if (act === "settings") openSettings();
   } catch (err) { toast(err.message); }
 });
@@ -1261,7 +1358,7 @@ $("#mute-btn").addEventListener("click", () => current && toggleConvMute(current
 // browsers allow sound only after the person has used the page
 document.addEventListener("pointerdown", unlock, { once: true, capture: true });
 document.addEventListener("keydown", unlock, { once: true, capture: true });
-$("#back").addEventListener("click", () => { current = null; showConv(null); renderLists(); });
+$("#back").addEventListener("click", () => { current = null; saveView(); showConv(null); renderLists(); });
 $("#reply-cancel").addEventListener("click", () => setReply(null));
 $("#send").addEventListener("click", sendMessage);
 
@@ -1364,8 +1461,11 @@ $("#set-mute-name").addEventListener("keydown", (e) => { if (e.key === "Enter") 
   }
   $("#connect-usb").disabled = !hasSerial;
   $("#connect-ble").disabled = !hasBluetooth;
+  // ask the browser not to clear saved messages under storage pressure
+  try { await navigator.storage?.persist?.(); } catch {}
   const last = store.get("lastDev", null);
   if (last) await loadDevice(last);
   setConnected(false);
-  renderLists();
+  if (last) restoreView(); else renderLists();
+  autoConnect();
 })();

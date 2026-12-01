@@ -56,11 +56,11 @@ const NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";   // we write
 const NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";   // device notifies
 
 class BleTransport {
-  constructor() { this.dev = null; this.rx = null; this.onFrame = null; this.onDisconnect = null; this.wq = Promise.resolve(); }
+  constructor(device = null) { this.dev = device; this.rx = null; this.onFrame = null; this.onDisconnect = null; this.wq = Promise.resolve(); }
   get label() { return this.dev?.name ? `Bluetooth (${this.dev.name})` : "Bluetooth"; }
   get connected() { return !!this.dev?.gatt?.connected; }
   async connect() {
-    this.dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS] }] });
+    this.dev ??= await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS] }] });
     this.dev.addEventListener("gattserverdisconnected", () => { this.rx = null; this.onDisconnect?.(); });
     const gatt = await this.dev.gatt.connect();
     const svc = await gatt.getPrimaryService(NUS);
@@ -98,11 +98,15 @@ export class Companion {
   get connected() { return !!this.t; }
   get label() { return this.t?.label || ""; }
 
-  async connect(kind) {
-    const t = kind === "ble" ? new BleTransport() : new UsbTransport();
+  // kind: "usb" | "ble". device: an already-granted SerialPort or
+  // BluetoothDevice to reconnect to without the picker.
+  async connect(kind, device = null) {
+    const t = kind === "ble" ? new BleTransport(device) : new UsbTransport();
     t.onFrame = (f) => this._frame(f);
     t.onDisconnect = () => { if (this.t === t) { this.t = null; this.waiter?.reject(new Error("Disconnected")); this.waiter = null; this.onDisconnect?.(); } };
-    await t.connect();
+    if (kind === "ble") await t.connect(); else await t.connect(115200, device);
+    this.kind = kind;
+    this.handle = kind === "ble" ? t.dev : t.port;   // the SerialPort or BluetoothDevice
     this.t = t;
     try {
       await this._hello();

@@ -15,6 +15,22 @@ Edge (Windows, Mac, Linux or ChromeOS) and nothing to install.
 Only one app can use the radio at a time: close the phone app's connection
 first.
 
+**Reconnecting.** The page remembers the last radio. After a refresh it
+reconnects to a USB radio by itself, and when a USB radio is unplugged and
+plugged back in (or reboots) it reconnects as soon as the port is back.
+A dropped Bluetooth link is retried for a few minutes. After a refresh,
+Bluetooth needs a click on **Bluetooth** again, unless the browser supports
+reconnecting to known devices. **⋯ → Disconnect** stops all of this until
+you connect again.
+
+**What's kept in the browser** (per radio, so two radios never mix):
+messages with their reactions, delivery state and heard repeats; contacts,
+repeaters, rooms and channels as last read from the radio; room sign-ins;
+unread markers, mutes and sound settings; and the tab and conversation you
+had open. All of it is readable with no radio connected. The page asks the
+browser to keep this data rather than clear it to save space. Clearing the
+site's data in the browser deletes it.
+
 ## What it does
 
 - Channels and direct messages from the radio's contacts, with unread counts.
@@ -39,8 +55,6 @@ first.
   that none happened: a node that relayed it away from you can't be heard.
 - The byte counter appears near the limit: a channel post also carries
   "your name: ", and a reply's quote counts too.
-- History is kept in this browser, separately for each radio, and is readable
-  offline.
 
 ## Room servers
 
