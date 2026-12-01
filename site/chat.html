@@ -6,6 +6,9 @@
 <title>MeshCore Chat</title>
 <meta name="description" content="Chat on MeshCore from the browser through a companion radio over USB or Bluetooth, with reactions, replies and mentions.">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&display=swap">
 <link rel="stylesheet" href="assets/site.css">
 <link rel="stylesheet" href="assets/chat.css">
 <script src="assets/theme.js"></script>
@@ -40,6 +43,7 @@
       <div class="menu" id="menu" hidden>
         <button data-act="advert-zero">Send advert (zero hop)</button>
         <button data-act="advert-flood">Send advert (flood)</button>
+        <button data-act="radio">Radio settings…</button>
         <button data-act="refresh">Reload contacts and channels</button>
         <button data-act="settings">Sounds and notifications…</button>
         <button data-act="disconnect">Disconnect</button>
@@ -65,6 +69,7 @@
       <p class="muted small">Desktop Chrome or Edge. Messages are kept in this browser, per radio.</p>
     </div>
     <div class="node-view" id="node-view" hidden></div>
+    <div class="node-view" id="radio-view" hidden></div>
     <div class="map-view" id="map-view" hidden>
       <div class="conv-head">
         <button class="icon-btn back" id="map-back" aria-label="Back">←</button>

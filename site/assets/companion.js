@@ -8,7 +8,9 @@ export const hasBluetooth = typeof navigator !== "undefined" && "bluetooth" in n
 
 const CMD = {
   APP_START: 1, SEND_TXT_MSG: 2, SEND_CHANNEL_TXT_MSG: 3, GET_CONTACTS: 4, GET_DEVICE_TIME: 5,
-  SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SYNC_NEXT_MESSAGE: 10, DEVICE_QUERY: 22, SEND_LOGIN: 26,
+  SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SET_ADVERT_NAME: 8, SYNC_NEXT_MESSAGE: 10, SET_RADIO_PARAMS: 11,
+  SET_RADIO_TX_POWER: 12, RESET_PATH: 13, SET_ADVERT_LATLON: 14, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
+  SET_OTHER_PARAMS: 38, SET_PATH_HASH_MODE: 61,
   LOGOUT: 29, GET_CHANNEL: 31, SEND_BINARY_REQ: 50,
 };
 const RESP = {
@@ -27,7 +29,8 @@ export const TXT_TYPE = { PLAIN: TXT_PLAIN, CLI: TXT_CLI, SIGNED: TXT_SIGNED };
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
-const cstr = (b) => { const z = b.indexOf(0); return dec.decode(z >= 0 ? b.subarray(0, z) : b); };
+// a NUL-terminated string; a name cut mid-character by its fixed-size field loses the broken tail
+const cstr = (b) => { const z = b.indexOf(0); return dec.decode(z >= 0 ? b.subarray(0, z) : b).replace(/[\uFFFD\u200D\uFE0F]+$/, ""); };
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 const i32 = (b, o) => u32(b, o) | 0;
 const putU32 = (a, o, v) => { a[o] = v & 255; a[o + 1] = (v >>> 8) & 255; a[o + 2] = (v >>> 16) & 255; a[o + 3] = (v >>> 24) & 255; };
@@ -153,7 +156,12 @@ export class Companion {
     const di = await this.request(Uint8Array.of(CMD.DEVICE_QUERY, 3));
     if (di[0] === RESP.DEVICE_INFO) {
       this.maxChannels = di[3] || 8;
-      this.device = { model: cstr(di.subarray(20, 60)), version: cstr(di.subarray(60, 80)) };
+      this.device = {
+        model: cstr(di.subarray(20, 60)), version: cstr(di.subarray(60, 80)), build: cstr(di.subarray(8, 20)),
+        protocol: di[1],
+        clientRepeat: di.length > 80 ? di[80] : 0,                 // v9+
+        pathHashMode: di.length > 81 ? di[81] : null,              // v10+: bytes per hop - 1
+      };
     }
     const app = enc.encode("meshcore-extras");
     const start = new Uint8Array(8 + app.length);
@@ -165,10 +173,57 @@ export class Companion {
     this.self = {
       pubKey: hex(si.subarray(4, 36)),
       lat: i32(si, 36) / 1e6, lon: i32(si, 40) / 1e6,
-      name: dec.decode(si.subarray(58)),
+      txPower: (si[2] << 24) >> 24, maxTxPower: si[3],
+      multiAcks: si[44], advertLocPolicy: si[45], telemetry: si[46], manualAddContacts: si[47],
+      name: cstr(si.subarray(58)),
       freq: u32(si, 48) / 1000, bw: u32(si, 52) / 1000, sf: si[56], cr: si[57],
     };
   }
+
+  // Re-reads device info and settings after a change.
+  refresh() { return this._hello(); }
+
+  async _ok(frame, what) {
+    const r = await this.request(frame);
+    if (r[0] !== RESP.OK) throw new Error(`${what}: the radio refused it`);
+  }
+
+  setName(name) {
+    const n = enc.encode(name).subarray(0, 31);
+    return this._ok(Uint8Array.of(CMD.SET_ADVERT_NAME, ...n), "Name");
+  }
+
+  // freq MHz, bw kHz. clientRepeat is sent back as it was: leaving it out turns it off.
+  setRadio(freq, bw, sf, cr) {
+    const f = new Uint8Array(12);
+    f[0] = CMD.SET_RADIO_PARAMS;
+    putU32(f, 1, Math.round(freq * 1000));
+    putU32(f, 5, Math.round(bw * 1000));
+    f[9] = sf;
+    f[10] = cr;
+    f[11] = this.device.clientRepeat ? 1 : 0;
+    return this._ok(f, "Radio settings");
+  }
+
+  setTxPower(dbm) { return this._ok(Uint8Array.of(CMD.SET_RADIO_TX_POWER, dbm & 255), "Transmit power"); }
+
+  // mode 0..2 = 1..3 bytes per hop
+  setPathHashMode(mode) { return this._ok(Uint8Array.of(CMD.SET_PATH_HASH_MODE, 0, mode), "Path hash size"); }
+
+  setLocation(lat, lon) {
+    const f = new Uint8Array(9);
+    f[0] = CMD.SET_ADVERT_LATLON;
+    putU32(f, 1, Math.round(lat * 1e6));
+    putU32(f, 5, Math.round(lon * 1e6));
+    return this._ok(f, "Location");
+  }
+
+  // all four go together: the radio overwrites each one sent
+  setOtherParams({ manualAddContacts, telemetry, advertLocPolicy, multiAcks }) {
+    return this._ok(Uint8Array.of(CMD.SET_OTHER_PARAMS, manualAddContacts, telemetry, advertLocPolicy, multiAcks), "Settings");
+  }
+
+  reboot() { return this.t?.send(Uint8Array.of(CMD.REBOOT, ...enc.encode("reboot"))); }
 
   // Sets the radio clock from this computer when it is behind (the firmware
   // never moves its clock backwards).
@@ -267,6 +322,7 @@ export class Companion {
     f.set(t, 13);
     const r = await this.request(f);
     if (r[0] !== RESP.SENT) throw new Error("The radio didn't send the command");
+    return { flood: r[1] === 1, timeoutMs: u32(r, 6) };
   }
 
   // A binary request (e.g. neighbours). Returns { tag (hex), timeoutMs }; the
@@ -279,7 +335,16 @@ export class Companion {
     f.set(payload, 33);
     const r = await this.request(f);
     if (r[0] !== RESP.SENT) throw new Error(r[0] === RESP.ERR && r[1] === 2 ? "That node isn't in the radio's contacts" : "The radio didn't send the request");
-    return { tag: hex(r.subarray(2, 6)), timeoutMs: u32(r, 6) };
+    return { tag: hex(r.subarray(2, 6)), flood: r[1] === 1, timeoutMs: u32(r, 6) };
+  }
+
+  // Forgets the stored route to a contact, so the next send floods (and the
+  // reply teaches the radio a fresh route).
+  resetPath(pubKeyHex) {
+    const f = new Uint8Array(33);
+    f[0] = CMD.RESET_PATH;
+    f.set(unhex(pubKeyHex), 1);
+    return this._ok(f, "Reset route");
   }
 
   async logout(pubKeyHex) {
