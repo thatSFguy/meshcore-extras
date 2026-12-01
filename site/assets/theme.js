@@ -2,7 +2,6 @@
 // Loaded as a plain script in <head> so the page never flashes the wrong theme.
 (() => {
   const KEY = "theme";   // "light" | "dark"; absent = follow the system
-  const MODES = ["auto", "light", "dark"];
   const LABEL = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" };
   const read = () => { try { return localStorage.getItem(KEY) || "auto"; } catch { return "auto"; } };
   const apply = (mode) => {
@@ -19,12 +18,17 @@
     b.className = "theme-btn";
     show = (mode) => {
       b.textContent = LABEL[mode];
-      b.title = mode === "auto" ? "Theme: following the system. Click for light" : `Theme: ${mode}. Click for ${mode === "light" ? "dark" : "automatic"}`;
+      const sysDark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const next = mode === "auto" ? (sysDark ? "light" : "dark") : (mode === "dark") === sysDark ? "automatic" : sysDark ? "dark" : "light";
+      b.title = `Theme: ${mode === "auto" ? `following the system (${sysDark ? "dark" : "light"})` : mode}. Click for ${next}`;
       b.setAttribute("aria-label", b.title);
     };
     show(read());
     b.addEventListener("click", () => {
-      const mode = MODES[(MODES.indexOf(read()) + 1) % MODES.length];
+      // from Auto, go to the opposite of the system first, so the first click always changes something
+      const sysDark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const order = sysDark ? ["auto", "light", "dark"] : ["auto", "dark", "light"];
+      const mode = order[(order.indexOf(read()) + 1) % order.length];
       try { mode === "auto" ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, mode); } catch {}
       apply(mode);
       show(mode);
