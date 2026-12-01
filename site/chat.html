@@ -69,6 +69,7 @@
       <div class="conv-head">
         <button class="icon-btn back" id="map-back" aria-label="Back">←</button>
         <div class="grow"><div class="conv-title">Map</div><div class="muted small" id="map-sub"></div></div>
+        <label class="check map-links" title="Lines between repeaters from fetched neighbour tables"><input type="checkbox" id="map-links" checked> Links</label>
         <button id="map-fit">Show all</button>
       </div>
       <div class="map" id="map"></div>
@@ -110,10 +111,10 @@
 <dialog class="settings" id="room-dialog">
   <form id="room-form">
     <div class="settings-head"><h2 id="room-title">Sign in</h2><button type="button" class="icon-btn" id="room-close" aria-label="Close">✕</button></div>
-    <p class="muted small">A room only accepts posts from, and sends new posts to, people who have signed in.</p>
-    <div class="field"><label for="room-pw">Room password</label><input id="room-pw" type="password" maxlength="15" autocomplete="off"></div>
-    <p class="muted small">Rooms often keep the default room password, "hello", unless the owner changed it.</p>
-    <label class="check"><input type="checkbox" id="room-remember"> Remember on this computer and sign in when I open the room</label>
+    <p class="muted small" id="room-about"></p>
+    <div class="field"><label for="room-pw" id="room-pw-label">Password</label><input id="room-pw" type="password" maxlength="15" autocomplete="off"></div>
+    <p class="muted small" id="room-hint"></p>
+    <label class="check"><input type="checkbox" id="room-remember"> <span id="room-remember-text">Remember on this computer</span></label>
     <p class="small" id="room-status" role="status"></p>
     <div class="actions"><button type="submit" class="primary" id="room-go">Sign in</button></div>
   </form>

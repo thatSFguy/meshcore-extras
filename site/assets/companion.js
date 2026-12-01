@@ -9,7 +9,7 @@ export const hasBluetooth = typeof navigator !== "undefined" && "bluetooth" in n
 const CMD = {
   APP_START: 1, SEND_TXT_MSG: 2, SEND_CHANNEL_TXT_MSG: 3, GET_CONTACTS: 4, GET_DEVICE_TIME: 5,
   SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SYNC_NEXT_MESSAGE: 10, DEVICE_QUERY: 22, SEND_LOGIN: 26,
-  LOGOUT: 29, GET_CHANNEL: 31,
+  LOGOUT: 29, GET_CHANNEL: 31, SEND_BINARY_REQ: 50,
 };
 const RESP = {
   OK: 0, ERR: 1, CONTACTS_START: 2, CONTACT: 3, END_OF_CONTACTS: 4, SELF_INFO: 5, SENT: 6,
@@ -18,11 +18,12 @@ const RESP = {
 };
 export const PUSH = {
   ADVERT: 0x80, PATH_UPDATED: 0x81, SEND_CONFIRMED: 0x82, MSG_WAITING: 0x83, LOGIN_SUCCESS: 0x85,
-  LOGIN_FAIL: 0x86, LOG_RX_DATA: 0x88, NEW_ADVERT: 0x8a,
+  LOGIN_FAIL: 0x86, LOG_RX_DATA: 0x88, NEW_ADVERT: 0x8a, BINARY_RESPONSE: 0x8c,
   CONTACT_DELETED: 0x8f,
 };
 export const ADV_TYPE = { CHAT: 1, REPEATER: 2, ROOM: 3, SENSOR: 4 };
-const TXT_PLAIN = 0, TXT_SIGNED = 2;
+const TXT_PLAIN = 0, TXT_CLI = 1, TXT_SIGNED = 2;
+export const TXT_TYPE = { PLAIN: TXT_PLAIN, CLI: TXT_CLI, SIGNED: TXT_SIGNED };
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -253,6 +254,34 @@ export class Companion {
     return { flood: r[1] === 1, timeoutMs: u32(r, 6) };
   }
 
+  // A CLI command to a node we're signed in to as admin. The node answers
+  // with a TXT_TYPE_CLI_DATA message, and never ACKs.
+  async sendCli(pubKeyHex, command) {
+    const t = enc.encode(command);
+    const f = new Uint8Array(13 + t.length);
+    f[0] = CMD.SEND_TXT_MSG;
+    f[1] = TXT_CLI;
+    f[2] = 0;
+    putU32(f, 3, Math.floor(Date.now() / 1000));   // the radio uses its own clock for CLI
+    f.set(unhex(pubKeyHex.substring(0, 12)), 7);
+    f.set(t, 13);
+    const r = await this.request(f);
+    if (r[0] !== RESP.SENT) throw new Error("The radio didn't send the command");
+  }
+
+  // A binary request (e.g. neighbours). Returns { tag (hex), timeoutMs }; the
+  // answer arrives as PUSH BINARY_RESPONSE with the same tag. The radio keeps
+  // one request pending at a time.
+  async sendBinaryReq(pubKeyHex, payload) {
+    const f = new Uint8Array(33 + payload.length);
+    f[0] = CMD.SEND_BINARY_REQ;
+    f.set(unhex(pubKeyHex), 1);
+    f.set(payload, 33);
+    const r = await this.request(f);
+    if (r[0] !== RESP.SENT) throw new Error(r[0] === RESP.ERR && r[1] === 2 ? "That node isn't in the radio's contacts" : "The radio didn't send the request");
+    return { tag: hex(r.subarray(2, 6)), timeoutMs: u32(r, 6) };
+  }
+
   async logout(pubKeyHex) {
     const f = new Uint8Array(33);
     f[0] = CMD.LOGOUT;
@@ -291,6 +320,9 @@ function parseContact(f) {
 }
 
 export const contactFromPush = parseContact;
+
+// PUSH BINARY_RESPONSE: { tag (hex), body }
+export const parseBinaryResponse = (f) => ({ tag: hex(f.subarray(2, 6)), body: f.subarray(6) });
 
 // PUSH LOGIN_SUCCESS / LOGIN_FAIL: { ok, prefix (6 bytes hex), role }
 // role: "admin" | "member" | "guest" (a room's read-only guest: receives

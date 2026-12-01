@@ -202,3 +202,24 @@ dialog.settings::backdrop { background: rgb(0 0 0 / 0.35); }
 #room-status.err { color: var(--danger); }
 #room-status.ok { color: var(--ok); }
 #room-dialog .field input { width: 100%; }
+
+/* repeaters: neighbours, links, CLI */
+.node-section { margin-top: 22px; }
+.node-section h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 6px; }
+.node-section h3 .muted { font-weight: 400; }
+.nbr-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.nbr-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 0.78rem; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.nbr-table td { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.nbr-table a { color: var(--text); }
+.q { display: inline-block; padding: 0 6px; border-radius: 4px; color: #fff; font-size: 0.78rem; font-weight: 600; }
+.q-none { color: var(--muted); font-size: 0.82rem; }
+.q-none button { padding: 1px 8px; font-size: 0.8rem; }
+.cli-out {
+  background: var(--code); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px;
+  font: 0.82rem/1.45 var(--mono); height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.cli-out .cmd { color: var(--accent); }
+.cli-out .err { color: var(--danger); }
+.cli-row { display: flex; gap: 8px; }
+.cli-row input { flex: 1; font-family: var(--mono); }
+.map-links { margin: 0 6px 0 0; font-size: 0.85rem; }
