@@ -44,7 +44,13 @@
         <button data-act="disconnect">Disconnect</button>
       </div>
     </div>
-    <div class="search"><input id="search" type="search" placeholder="Search" aria-label="Search conversations"></div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="chats" aria-selected="true">Chats</button>
+      <button role="tab" data-tab="nodes" aria-selected="false">Nodes</button>
+      <button role="tab" data-tab="map" aria-selected="false">Map</button>
+    </div>
+    <div class="search"><input id="search" type="search" placeholder="Search" aria-label="Search"></div>
+    <div class="filters" id="filters" hidden></div>
     <div class="lists" id="lists"></div>
   </aside>
 
@@ -56,6 +62,15 @@
         Reactions, replies and @mentions use the same text formats as the phone apps, so they show up
         properly on both sides.</p>
       <p class="muted small">Desktop Chrome or Edge. Messages are kept in this browser, per radio.</p>
+    </div>
+    <div class="node-view" id="node-view" hidden></div>
+    <div class="map-view" id="map-view" hidden>
+      <div class="conv-head">
+        <button class="icon-btn back" id="map-back" aria-label="Back">←</button>
+        <div class="grow"><div class="conv-title">Map</div><div class="muted small" id="map-sub"></div></div>
+        <button id="map-fit">Show all</button>
+      </div>
+      <div class="map" id="map"></div>
     </div>
     <div class="conv-inner" id="conv-inner" hidden>
       <div class="conv-head">

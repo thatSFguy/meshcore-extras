@@ -30,10 +30,28 @@ first.
 - **Mentions:** type `@` for names heard on the channel and contacts, or use
   **@** on a message. Sent as `@[Name]`. Messages that mention you are
   highlighted and get an **@** badge.
+- **Heard repeats:** your sent messages show **↻ N**, the number of nodes
+  this radio heard re-broadcasting them. Hover it for their names. This uses
+  the radio's log of every packet it receives. Channel posts are matched
+  exactly (decrypted and compared). DMs are matched by their one-byte
+  addresses and timing, and not counted when two sends to the same contact
+  are too close to tell apart. No badge means no repeat was *heard*, not
+  that none happened: a node that relayed it away from you can't be heard.
 - The byte counter appears near the limit: a channel post also carries
   "your name: ", and a reply's quote counts too.
 - History is kept in this browser, separately for each radio, and is readable
   offline.
+
+## Nodes and map
+
+- **Nodes** lists everything the radio knows: contacts, repeaters, rooms and
+  sensors, with filters, hop counts and when each was last heard. Click one
+  for its route (with repeater names), location, distance from your radio
+  and key, and **Message** for contacts. Room login and repeater admin
+  aren't in this page yet; use the phone app for those.
+- **Map** shows every node that shares a location, coloured by type, and
+  your radio if it has a location set. It uses Leaflet and OpenStreetMap
+  tiles, loaded only when you open the map.
 
 ## Sounds, notifications and muting
 

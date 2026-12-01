@@ -16,7 +16,7 @@ const RESP = {
   CONTACT_MSG_V3: 16, CHANNEL_MSG_V3: 17, CHANNEL_INFO: 18,
 };
 export const PUSH = {
-  ADVERT: 0x80, PATH_UPDATED: 0x81, SEND_CONFIRMED: 0x82, MSG_WAITING: 0x83, NEW_ADVERT: 0x8a,
+  ADVERT: 0x80, PATH_UPDATED: 0x81, SEND_CONFIRMED: 0x82, MSG_WAITING: 0x83, LOG_RX_DATA: 0x88, NEW_ADVERT: 0x8a,
   CONTACT_DELETED: 0x8f,
 };
 export const ADV_TYPE = { CHAT: 1, REPEATER: 2, ROOM: 3, SENSOR: 4 };
@@ -157,6 +157,7 @@ export class Companion {
     if (si[0] !== RESP.SELF_INFO) throw new Error("This isn't a MeshCore companion radio");
     this.self = {
       pubKey: hex(si.subarray(4, 36)),
+      lat: i32(si, 36) / 1e6, lon: i32(si, 40) / 1e6,
       name: dec.decode(si.subarray(58)),
       freq: u32(si, 48) / 1000, bw: u32(si, 52) / 1000, sf: si[56], cr: si[57],
     };
@@ -238,12 +239,23 @@ export class Companion {
   }
 }
 
+// path_len byte: 0xff = no path (flood); else top 2 bits = hash width - 1, low 6 bits = hops
+const hopsOf = (pl) => (pl === 0xff ? null : pl & 0x3f);
+function pathOf(pl, bytes) {
+  if (pl === 0xff) return [];
+  const w = ((pl >> 6) & 3) + 1, out = [];
+  for (let h = 0; h < (pl & 0x3f) && (h + 1) * w <= bytes.length; h++) out.push(hex(bytes.subarray(h * w, (h + 1) * w)));
+  return out;
+}
+
 function parseContact(f) {
   return {
     pubKey: hex(f.subarray(1, 33)),
     type: f[33],
     flags: f[34],
     pathLen: f[35],
+    hops: hopsOf(f[35]),
+    outPath: pathOf(f[35], f.subarray(36, 100)),
     name: cstr(f.subarray(100, 132)),
     lastAdvert: u32(f, 132),
     lat: f.length >= 140 ? i32(f, 136) / 1e6 : 0,
@@ -264,7 +276,7 @@ function parseMessage(f) {
     const type = f[i++];
     const ts = u32(f, i); i += 4;
     if (type === TXT_SIGNED) i += 4;
-    return { kind: "dm", prefix, pathLen, type, ts, snr, text: dec.decode(f.subarray(i)) };
+    return { kind: "dm", prefix, hops: hopsOf(pathLen), type, ts, snr, text: dec.decode(f.subarray(i)) };
   }
   if (c === RESP.CHANNEL_MSG_V3 || c === RESP.CHANNEL_MSG) {
     let i = c === RESP.CHANNEL_MSG_V3 ? 4 : 1;
@@ -278,7 +290,7 @@ function parseMessage(f) {
     const sep = raw.indexOf(": ");
     const sender = sep > 0 && sep < 32 ? raw.substring(0, sep) : "";
     const text = sender ? raw.substring(sep + 2) : raw;
-    return { kind: "channel", idx, pathLen, type, ts, snr, sender, text };
+    return { kind: "channel", idx, hops: hopsOf(pathLen), type, ts, snr, sender, text };
   }
   return null;   // RESP_CODE_NO_MORE_MESSAGES or something unexpected
 }

@@ -6,6 +6,7 @@ import { Companion, PUSH, ADV_TYPE, hasBluetooth, hex } from "./companion.js";
 import { hasSerial, toast } from "./serial.js";
 import * as T from "./meshtext.js";
 import { SOUNDS, play, unlock } from "./sounds.js";
+import * as R from "./repeats.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -21,12 +22,17 @@ let contacts = [];         // from the radio
 let channels = [];         // { idx, name, secret }
 let msgs = new Map();      // conv -> [message], oldest first
 let current = null;        // open conversation key
+let tab = "chats";         // sidebar tab: chats | nodes | map
+let nodeFilter = 0;        // 0 = all, else ADV_TYPE
+let openNode = null;       // public key shown in the node view
 let replyTo = null;        // message being replied to
 let lastRead = {};         // conv -> ms
 let lastTs = 0;
 let mutes = { convs: [], people: [] };   // per radio: conversation keys, lower-cased sender names
 const pendingAcks = new Map();   // ack hex -> message
 const seenReactions = new Set();
+let recentSent = [];             // { msg, at, conv, pubKey? } of the last minute, newest last
+let chanHashes = new Map();      // channel secret -> SHA-256(secret)[0]
 
 // Conversation keys: "c:<channel secret hex>" or "d:<first 6 bytes of the contact's key, hex>"
 const chanConv = (c) => "c:" + c.secret;
@@ -238,6 +244,7 @@ async function reloadLists() {
   channels = await comp.getChannels();
   store.set(`${dev}:contacts`, contacts);
   store.set(`${dev}:channels`, channels);
+  for (const c of channels) if (!chanHashes.has(c.secret)) chanHashes.set(c.secret, await R.channelHash(c.secret));
   renderLists();
   if (current) renderHead();
 }
@@ -250,6 +257,7 @@ function reloadContactsSoon() {
       contacts = await comp.getContacts();
       store.set(`${dev}:contacts`, contacts);
       renderLists();
+      if (tab === "map" && map) updateMap();
     } catch {}
   }, 1500);
 }
@@ -278,6 +286,7 @@ comp.onPush = (f) => {
   switch (f[0]) {
     case PUSH.MSG_WAITING: drain(); break;
     case PUSH.SEND_CONFIRMED: onAck(hex(f.subarray(1, 5))); break;
+    case PUSH.LOG_RX_DATA: onRxLog(f.subarray(3)); break;
     case PUSH.ADVERT: case PUSH.NEW_ADVERT: case PUSH.PATH_UPDATED: case PUSH.CONTACT_DELETED:
       reloadContactsSoon(); break;
   }
@@ -312,7 +321,7 @@ async function onIncoming(m) {
 
   const msg = {
     dev, conv, ts: m.ts, at: Date.now(), out: false, sender, text: m.text,
-    snr: m.snr, hops: m.pathLen === 0xff ? null : m.pathLen, reactions: [],
+    snr: m.snr, hops: m.hops, reactions: [],
   };
   list(conv).push(msg);
   await dbPut(msg);
@@ -393,6 +402,7 @@ async function sendMessage() {
   renderMsgs(true);
   renderLists();
   if (info.channel) {
+    noteSent(msg);
     try { await comp.sendChannel(info.ch.idx, text, msg.ts); msg.status = "sent"; }
     catch (e) { msg.status = "failed"; toast(e.message); }
     await dbPut(msg);
@@ -407,6 +417,7 @@ async function sendMessage() {
 async function sendDm(msg, contact, attempt) {
   try {
     const r = await comp.sendDirect(contact.pubKey, msg.text, msg.ts, attempt);
+    noteSent(msg, contact.pubKey);
     if (msg.status === "delivered") return;
     msg.status = "sent";
     msg.attempts = attempt + 1;
@@ -439,6 +450,7 @@ async function retry(msg) {
   const info = convInfo(msg.conv);
   if (!comp.connected) { toast("Connect the radio first"); return; }
   if (info.channel) {
+    noteSent(msg);
     try { await comp.sendChannel(info.ch.idx, msg.text, msg.ts); msg.status = "sent"; }
     catch (e) { toast(e.message); return; }
     await dbPut(msg);
@@ -466,6 +478,64 @@ async function react(msg, emoji) {
   (msg.reactions ??= []).push({ emoji, from: self.name, out: true });
   await dbPut(msg);
   renderMsgs();
+}
+
+// ---------------------------------------------------------------- heard repeats
+
+function noteSent(msg, pubKey) {
+  const now = Date.now();
+  recentSent = recentSent.filter((s) => now - s.at <= R.MAX_ECHO_LAG_MS + 15000 && !(s.msg === msg && pubKey));
+  recentSent.push({ msg, at: now, conv: msg.conv, pubKey });
+}
+
+async function onRxLog(raw) {
+  if (!recentSent.length || !self) return;
+  const pkt = R.parseRaw(raw);
+  if (!pkt || (pkt.flood && !pkt.path.length)) return;
+  const now = Date.now();
+  if (pkt.type === R.PAYLOAD_GRP_TXT && pkt.payload.length > 3) {
+    const ours = recentSent.filter((s) => isChannelConv(s.conv) && now - s.at <= R.MAX_ECHO_LAG_MS);
+    for (const conv of new Set(ours.map((s) => s.conv))) {
+      const secret = conv.substring(2);
+      if (chanHashes.get(secret) !== pkt.payload[0]) continue;
+      const g = await R.decryptGroup(secret, pkt.payload.subarray(1));
+      if (!g) continue;
+      const hit = ours.find((s) => s.conv === conv && s.msg.ts === g.ts && `${self.name}: ${s.msg.text}` === g.text);
+      if (hit) creditRepeat(hit.msg, R.relaysOf(pkt));
+      return;
+    }
+  } else if (pkt.type === R.PAYLOAD_TXT_MSG && pkt.payload.length > 2) {
+    if (pkt.payload[1] !== parseInt(self.pubKey.substring(0, 2), 16)) return;   // not from us
+    const dms = recentSent.filter((s) => s.pubKey);
+    const hit = R.creditDirect(dms, pkt.payload[0], now);
+    if (!hit) return;
+    const contact = contacts.find((c) => c.pubKey === hit.pubKey);
+    creditRepeat(hit.msg, R.relaysOf(pkt, contact?.outPath));
+  }
+}
+
+let repeatSave = new Set(), repeatTimer = null;
+function creditRepeat(msg, relays) {
+  const merged = R.mergeRelays(msg.relays, relays);
+  if (!merged) return;
+  msg.relays = merged;
+  repeatSave.add(msg);
+  clearTimeout(repeatTimer);
+  repeatTimer = setTimeout(() => { for (const m of repeatSave) dbPut(m); repeatSave = new Set(); }, 1000);
+  if (current === msg.conv) renderMsgs();
+}
+
+// "Repeater 1 (e1)" when exactly one known node has that hash, else the hash
+function relayName(h) {
+  const ms = contacts.filter((c) => c.pubKey.startsWith(h));
+  return ms.length === 1 ? `${ms[0].name} (${h})` : h;
+}
+
+function repeatBadge(m) {
+  const n = m.relays?.length || 0;
+  if (!n) return "";
+  const title = `Heard re-broadcast by ${n} node${n === 1 ? "" : "s"}: ${m.relays.map(relayName).join(", ")}`;
+  return ` · <span class="repeats" title="${esc(title)}">↻ ${n}</span>`;
 }
 
 // ---------------------------------------------------------------- sidebar
@@ -506,7 +576,15 @@ function itemHtml(conv, name, isCh, key) {
   </button>`;
 }
 
+function updateTitle() {
+  const total = [...msgs.keys()].reduce((n, c) => n + (isConvMuted(c) ? 0 : unread(c).n), 0);
+  document.title = total ? `(${total}) MeshCore Chat` : "MeshCore Chat";
+}
+
 function renderLists() {
+  updateTitle();
+  if (tab !== "chats") { renderNodes(); return; }
+  $("#filters").hidden = true;
   const q = $("#search").value.trim().toLowerCase();
   const match = (name) => !q || name.toLowerCase().includes(q);
   const byRecent = (a, b) => (lastOf(b.conv)?.at || 0) - (lastOf(a.conv)?.at || 0) || (b.lastAdvert || 0) - (a.lastAdvert || 0);
@@ -527,13 +605,206 @@ function renderLists() {
     : `<div class="hint muted small">${dev ? "No contacts yet. Contacts are added when their adverts are heard." : ""}</div>`;
   $("#lists").innerHTML = html;
   $("#lists").querySelectorAll("[data-conv]").forEach((b) => b.addEventListener("click", () => openConv(b.dataset.conv)));
-  const total = [...msgs.keys()].reduce((n, c) => n + unread(c).n, 0);
-  document.title = total ? `(${total}) MeshCore Chat` : "MeshCore Chat";
+}
+
+// ---------------------------------------------------------------- nodes and map
+
+const TYPE_NAMES = { 1: "Contact", 2: "Repeater", 3: "Room", 4: "Sensor" };
+const TYPE_GROUPS = [[1, "Contacts"], [2, "Repeaters"], [3, "Rooms"], [4, "Sensors"]];
+const TYPE_COLORS = { 1: "#2f7de1", 2: "#1a8a5a", 3: "#c0631a", 4: "#8a4fc0", self: "#d23c3c" };
+const TYPE_ICONS = { 1: "", 2: "R", 3: "⌂", 4: "S" };
+const hasLoc = (c) => !!(c.lat || c.lon);
+
+function ago(sec) {
+  if (!sec) return "never";
+  const d = Date.now() / 1000 - sec;
+  if (d < 0) return "just now (clock ahead)";
+  if (d < 90) return "just now";
+  if (d < 3600) return `${Math.round(d / 60)} min ago`;
+  if (d < 86400 * 2) return `${Math.round(d / 3600)} h ago`;
+  return `${Math.round(d / 86400)} days ago`;
+}
+
+const hopsText = (c) => {
+  const h = c.hops !== undefined ? c.hops : c.pathLen === 0xff ? null : c.pathLen & 0x3f;
+  return h == null ? "flood" : h === 0 ? "direct" : `${h} hop${h === 1 ? "" : "s"}`;
+};
+
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
+  $("#search").placeholder = t === "chats" ? "Search" : "Search nodes";
+  renderLists();
+  if (t === "map") { showMain("map"); updateMap(); }
+  else if (t === "nodes") { if (openNode) showNode(openNode); else showMain("empty"); $("#app").classList.remove("in-conv"); }
+  else { showConv(current); if (!current) $("#app").classList.remove("in-conv"); }
+}
+
+function nodeAvatar(c) {
+  return `<span class="avatar t${c.type}" style="background:${TYPE_COLORS[c.type] || "#777"}">${c.type === 1 ? initial(c.name) : TYPE_ICONS[c.type] || "?"}</span>`;
+}
+
+function renderNodes() {
+  const q = $("#search").value.trim().toLowerCase();
+  const all = contacts.filter((c) => !q || c.name.toLowerCase().includes(q) || c.pubKey.startsWith(q));
+  const shown = all.filter((c) => (!nodeFilter || c.type === nodeFilter) && (tab !== "map" || hasLoc(c)));
+  const fl = $("#filters");
+  fl.hidden = false;
+  fl.innerHTML = [[0, "All"], ...TYPE_GROUPS].map(([t, label]) => {
+    const n = all.filter((c) => (!t || c.type === t) && (tab !== "map" || hasLoc(c))).length;
+    return `<button data-f="${t}" aria-pressed="${nodeFilter === t}">${label} ${n}</button>`;
+  }).join("");
+  fl.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { nodeFilter = +b.dataset.f; renderNodes(); if (tab === "map") updateMap(); }));
+
+  let html = "";
+  for (const [t, label] of TYPE_GROUPS) {
+    const g = shown.filter((c) => c.type === t).sort((a, b) => (b.lastAdvert || 0) - (a.lastAdvert || 0));
+    if (!g.length) continue;
+    html += `<h3>${label}</h3>` + g.map((c) => `<button class="item" data-node="${c.pubKey}" aria-current="${openNode === c.pubKey}">
+      ${nodeAvatar(c)}
+      <span class="grow"><div class="name">${esc(c.name || c.pubKey.substring(0, 8))}</div>
+        <div class="prev">${hopsText(c)} · heard ${ago(c.lastAdvert)}${hasLoc(c) ? " · 📍" : ""}</div></span>
+    </button>`).join("");
+  }
+  if (!html) html = `<div class="hint muted small" style="padding-top:12px">${!dev ? "Connect to see nodes." : tab === "map" ? "No nodes with a location." : "No nodes yet. They are added when their adverts are heard."}</div>`;
+  $("#lists").innerHTML = html;
+  $("#lists").querySelectorAll("[data-node]").forEach((b) => b.addEventListener("click", () => {
+    if (tab === "map") { focusOnMap(b.dataset.node); $("#app").classList.add("in-conv"); }
+    else showNode(b.dataset.node);
+  }));
+}
+
+function showNode(pubKey) {
+  const c = contacts.find((x) => x.pubKey === pubKey);
+  if (!c) { openNode = null; showMain("empty"); return; }
+  openNode = pubKey;
+  showMain("node");
+  const route = c.outPath?.length
+    ? `${hopsText(c)} via ${c.outPath.map((h) => esc(relayName(h))).join(" → ")}`
+    : hopsText(c) === "flood" ? "No path yet: messages flood" : hopsText(c);
+  $("#node-view").innerHTML = `
+    <div class="conv-head">
+      <button class="icon-btn back" id="node-back" aria-label="Back">←</button>
+      ${nodeAvatar(c)}
+      <div class="grow"><div class="conv-title">${esc(c.name)}</div><div class="muted small">${TYPE_NAMES[c.type] || "Node"}</div></div>
+    </div>
+    <div class="node-body">
+      <dl class="kv">
+        <dt>Type</dt><dd>${TYPE_NAMES[c.type] || `Type ${c.type}`}</dd>
+        <dt>Route</dt><dd>${route}</dd>
+        <dt>Last advert</dt><dd>${c.lastAdvert ? `${ago(c.lastAdvert)} (${esc(new Date(c.lastAdvert * 1000).toLocaleString())})` : "never"}</dd>
+        <dt>Location</dt><dd>${hasLoc(c) ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}${self && hasLoc(self) ? ` · ${distance(self, c)} away` : ""}` : "not shared"}</dd>
+        <dt>Public key</dt><dd class="mono small">${c.pubKey}</dd>
+      </dl>
+      <div class="actions">
+        ${c.type === ADV_TYPE.CHAT ? `<button class="primary" id="node-msg">Message</button>` : ""}
+        ${hasLoc(c) ? `<button id="node-map">Show on map</button>` : ""}
+        <button id="node-copy">Copy key</button>
+      </div>
+      ${c.type === ADV_TYPE.ROOM ? `<p class="muted small">Room servers need a login, which this page doesn't do yet. Use the phone app to join.</p>` : ""}
+      ${c.type === ADV_TYPE.REPEATER ? `<p class="muted small">Repeater admin (login, stats, settings) isn't in this page yet.</p>` : ""}
+    </div>`;
+  $("#node-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); });
+  $("#node-msg")?.addEventListener("click", () => openConv(dmConv(c.pubKey)));
+  $("#node-map")?.addEventListener("click", () => { setTab("map"); focusOnMap(c.pubKey); });
+  $("#node-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(c.pubKey); toast("Key copied"); } catch { toast("Couldn't copy"); }
+  });
+  if (tab === "nodes") renderNodes();
+}
+
+function distance(a, b) {
+  const R = 6371, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  const km = 2 * R * Math.asin(Math.sqrt(h));
+  return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(km < 10 ? 1 : 0)} km`;
+}
+
+// Leaflet (and OpenStreetMap tiles) load only when the map is first opened
+let leaflet = null, map = null, mapLayer = null, mapMarkers = new Map(), mapFitted = false;
+function loadLeaflet() {
+  leaflet ??= new Promise((resolve, reject) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    document.head.appendChild(css);
+    const js = document.createElement("script");
+    js.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    js.onload = () => resolve(window.L);
+    js.onerror = () => { leaflet = null; reject(new Error("Couldn't load the map library")); };
+    document.head.appendChild(js);
+  });
+  return leaflet;
+}
+
+async function updateMap() {
+  let L;
+  try { L = await loadLeaflet(); } catch (e) { $("#map-sub").textContent = e.message; return; }
+  if (!map) {
+    map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(map);
+    mapLayer = L.layerGroup().addTo(map);
+    const legend = L.control({ position: "bottomleft" });
+    legend.onAdd = () => {
+      const d = L.DomUtil.create("div", "map-legend");
+      d.innerHTML = [["self", "This radio"], [1, "Contact"], [2, "Repeater"], [3, "Room"], [4, "Sensor"]]
+        .map(([t, l]) => `<div><i style="background:${TYPE_COLORS[t]}"></i>${l}</div>`).join("");
+      return d;
+    };
+    legend.addTo(map);
+  }
+  map.invalidateSize();
+  mapLayer.clearLayers();
+  mapMarkers = new Map();
+  const q = $("#search").value.trim().toLowerCase();
+  const nodes = contacts.filter((c) => hasLoc(c) && (!nodeFilter || c.type === nodeFilter) && (!q || c.name.toLowerCase().includes(q)));
+  for (const c of nodes) {
+    const m = L.circleMarker([c.lat, c.lon], { radius: c.type === 2 ? 8 : 7, color: "#fff", weight: 2, fillColor: TYPE_COLORS[c.type] || "#777", fillOpacity: 0.95 })
+      .bindTooltip(esc(c.name))
+      .bindPopup(() => {
+        const d = document.createElement("div");
+        d.innerHTML = `<strong>${esc(c.name)}</strong><br>${TYPE_NAMES[c.type] || "Node"} · ${hopsText(c)}<br>heard ${ago(c.lastAdvert)}${self && hasLoc(self) ? `<br>${distance(self, c)} away` : ""}<br>`;
+        const b = document.createElement("button");
+        b.textContent = c.type === ADV_TYPE.CHAT ? "Message" : "Details";
+        b.onclick = () => (c.type === ADV_TYPE.CHAT ? openConv(dmConv(c.pubKey)) : (setTab("nodes"), showNode(c.pubKey), $("#app").classList.add("in-conv")));
+        d.appendChild(b);
+        return d;
+      });
+    m.addTo(mapLayer);
+    mapMarkers.set(c.pubKey, m);
+  }
+  if (self && hasLoc(self)) {
+    L.circleMarker([self.lat, self.lon], { radius: 9, color: "#fff", weight: 3, fillColor: TYPE_COLORS.self, fillOpacity: 1 })
+      .bindTooltip(`${esc(self.name)} (this radio)`).addTo(mapLayer);
+  }
+  const total = contacts.filter(hasLoc).length;
+  $("#map-sub").textContent = `${nodes.length} of ${contacts.length} nodes shown${total < contacts.length ? `; ${contacts.length - total} share no location` : ""}`;
+  if (!mapFitted) { fitMap(); mapFitted = true; }
+}
+
+function fitMap() {
+  if (!map) return;
+  const pts = [...mapMarkers.values()].map((m) => m.getLatLng());
+  if (self && hasLoc(self)) pts.push([self.lat, self.lon]);
+  if (pts.length === 1) map.setView(pts[0], 12);
+  else if (pts.length) map.fitBounds(pts, { padding: [30, 30], maxZoom: 13 });
+}
+
+async function focusOnMap(pubKey) {
+  await updateMap();
+  const m = mapMarkers.get(pubKey);
+  if (!m) return;
+  map.setView(m.getLatLng(), Math.max(map.getZoom(), 13));
+  m.openPopup();
 }
 
 // ---------------------------------------------------------------- conversation
 
 function openConv(conv) {
+  if (tab !== "chats") setTab("chats");
   current = conv;
   setReply(null);
   showConv(conv);
@@ -542,10 +813,17 @@ function openConv(conv) {
   $("#input").focus();
 }
 
+// the main pane shows one of: empty | conv | node | map
+function showMain(view) {
+  $("#empty-conv").hidden = view !== "empty";
+  $("#conv-inner").hidden = view !== "conv";
+  $("#node-view").hidden = view !== "node";
+  $("#map-view").hidden = view !== "map";
+  $("#app").classList.toggle("in-conv", view !== "empty");
+}
+
 function showConv(conv) {
-  $("#empty-conv").hidden = !!conv;
-  $("#conv-inner").hidden = !conv;
-  $("#app").classList.toggle("in-conv", !!conv);
+  showMain(conv ? "conv" : "empty");
   if (!conv) return;
   renderHead();
   renderMsgs(true);
@@ -563,7 +841,8 @@ function renderHead() {
   if (info.channel) sub = info.ch ? (info.ch.name.toLowerCase() === "public" ? "Public channel" : "Channel") : "No longer on the radio";
   else if (info.contact) {
     const c = info.contact;
-    sub = (c.pathLen === 0xff ? "No path yet (messages flood)" : c.pathLen === 0 ? "Direct" : `${c.pathLen} hop${c.pathLen === 1 ? "" : "s"}`);
+    const hops = c.hops !== undefined ? c.hops : c.pathLen === 0xff ? null : c.pathLen & 0x3f;
+    sub = (hops == null ? "No path yet (messages flood)" : hops === 0 ? "Direct" : `${hops} hop${hops === 1 ? "" : "s"}`);
     if (c.lastAdvert) sub += ` · heard ${when(c.lastAdvert * 1000)}`;
   } else sub = "Not in the radio's contacts";
   $("#conv-sub").textContent = sub;
@@ -633,7 +912,7 @@ function renderMsgs(scrollToEnd = false) {
     parts.push(`<div class="msg${m.out ? " out" : ""}${tagged ? " tagged" : ""}" data-k="${k}">
       ${showWho ? `<div class="who" style="color:hsl(${hue(m.sender)} 50% 45%)">${esc(m.sender || "?")}</div>` : ""}
       <div class="bubble-wrap">
-        <div class="bubble">${quote != null ? `<div class="quote" data-quote>${esc(T.oneLine(quote, 80))}</div>` : ""}${richText(body)}<div class="meta">${time}${st ? " · " + st : ""}</div></div>
+        <div class="bubble">${quote != null ? `<div class="quote" data-quote>${esc(T.oneLine(quote, 80))}</div>` : ""}${richText(body)}<div class="meta">${time}${st ? " · " + st : ""}${m.out ? repeatBadge(m) : ""}</div></div>
         <div class="acts">
           ${QUICK_REACTIONS.map((e) => `<button data-react="${e}" title="React ${e}">${e}</button>`).join("")}
           <button data-more title="More reactions" aria-label="More reactions">+</button>
@@ -831,7 +1110,10 @@ $("#menu").addEventListener("click", async (e) => {
     if (act === "settings") openSettings();
   } catch (err) { toast(err.message); }
 });
-$("#search").addEventListener("input", renderLists);
+$("#search").addEventListener("input", () => { renderLists(); if (tab === "map") updateMap(); });
+document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+$("#map-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); });
+$("#map-fit").addEventListener("click", () => fitMap());
 $("#mute-btn").addEventListener("click", () => current && toggleConvMute(current));
 // browsers allow sound only after the person has used the page
 document.addEventListener("pointerdown", unlock, { once: true, capture: true });
