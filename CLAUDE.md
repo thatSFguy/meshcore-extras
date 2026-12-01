@@ -13,7 +13,7 @@ The old `thatSFguy/MeshCore-EdgeRelay` (forked via pete1450's repo) is archived.
 `guides/personal-relay.md` is the authoritative spec (packet policy table,
 `edge` CLI, home detection, echo suppression). Read it before changing the
 relay. `README.md` is only an intro and quick start; details go in `guides/`
-(`kiss-messenger.md`, `personal-relay.md`, `building.md`).
+(`kiss-messenger.md`, `personal-relay.md`, `web-chat.md`, `building.md`).
 
 ## Intent
 
@@ -115,7 +115,16 @@ OTA .zip over Web Serial with `site/assets/flasher/` (MeshCore flasher's
 `dfu.js` + erase firmware, see its README), .uf2 as fallback; .uf2/.hex
 downloads otherwise),
 `relay.html` (relay USB text CLI over Web Serial), `kiss.html` (companion
-binary protocol over Web Serial). Desktop Chrome/Edge only for USB.
+binary protocol over Web Serial). `chat.html` (a chat client for any companion
+over Web Serial or Web Bluetooth: `companion.js` protocol, `meshtext.js`
+reactions/replies/mentions ported from the phone app and `KissText.h`, keep
+them in step; `sounds.js` Web Audio alerts; `repeats.js` heard repeats from the RX log,
+after the phone app's MessageRepeats.kt; nodes tab and a map with Leaflet
+from unpkg, lazy-loaded; history in IndexedDB per radio, settings and mutes
+in localStorage). `theme.js` (in every page's head) adds the Auto/Light/Dark
+toggle: dark colours sit under both the system media query (unless
+`data-theme="light"`) and `:root[data-theme="dark"]`, so define new colours
+in both. Desktop Chrome/Edge only for USB.
 `.github/workflows/github-pages.yml` (manual) builds the K.I.S.S. firmware,
 downloads the newest published personal-relay release (.bin/.uf2/.zip/.hex), and runs
 `tools/build_site_manifest.py` to index `site/firmware/` (chip family read from

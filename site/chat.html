@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshCore Chat</title>
+<meta name="description" content="Chat on MeshCore from the browser through a companion radio over USB or Bluetooth, with reactions, replies and mentions.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/chat.css">
+<script src="assets/theme.js"></script>
+</head>
+<body class="chat-page">
+<header class="top"><div class="top-inner wide">
+  <a class="brand" href="./">Mesh<span>Core</span> Extras</a>
+  <nav class="nav">
+    <a href="program.html">Install</a>
+    <a href="relay.html">Configure relay</a>
+    <a href="kiss.html">Configure K.I.S.S.</a>
+    <a href="chat.html" aria-current="page">Chat</a>
+    <a href="https://github.com/thatSFguy/meshcore-extras">GitHub</a>
+  </nav>
+</div></header>
+
+<div class="app" id="app">
+  <aside class="side" id="side">
+    <div class="me">
+      <div class="me-row">
+        <span class="dot" id="dot"></span>
+        <div class="grow">
+          <div class="me-name" id="me-name">Not connected</div>
+          <div class="muted small" id="me-sub">Connect a companion radio</div>
+        </div>
+        <button class="icon-btn" id="menu-btn" title="More" aria-label="More" hidden>⋯</button>
+      </div>
+      <div class="connect-row" id="connect-row">
+        <button class="primary" id="connect-usb">USB</button>
+        <button class="primary" id="connect-ble">Bluetooth</button>
+      </div>
+      <div class="menu" id="menu" hidden>
+        <button data-act="advert-zero">Send advert (zero hop)</button>
+        <button data-act="advert-flood">Send advert (flood)</button>
+        <button data-act="refresh">Reload contacts and channels</button>
+        <button data-act="settings">Sounds and notifications…</button>
+        <button data-act="disconnect">Disconnect</button>
+      </div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="chats" aria-selected="true">Chats</button>
+      <button role="tab" data-tab="nodes" aria-selected="false">Nodes</button>
+      <button role="tab" data-tab="map" aria-selected="false">Map</button>
+    </div>
+    <div class="search"><input id="search" type="search" placeholder="Search" aria-label="Search"></div>
+    <div class="filters" id="filters" hidden></div>
+    <div class="lists" id="lists"></div>
+  </aside>
+
+  <main class="conv" id="conv">
+    <div class="empty-conv" id="empty-conv">
+      <div id="unsupported"></div>
+      <h2>MeshCore Chat</h2>
+      <p class="muted">Connect a companion radio over USB or Bluetooth, then pick a channel or contact.
+        Reactions, replies and @mentions use the same text formats as the phone apps, so they show up
+        properly on both sides.</p>
+      <p class="muted small">Desktop Chrome or Edge. Messages are kept in this browser, per radio.</p>
+    </div>
+    <div class="node-view" id="node-view" hidden></div>
+    <div class="map-view" id="map-view" hidden>
+      <div class="conv-head">
+        <button class="icon-btn back" id="map-back" aria-label="Back">←</button>
+        <div class="grow"><div class="conv-title">Map</div><div class="muted small" id="map-sub"></div></div>
+        <button id="map-fit">Show all</button>
+      </div>
+      <div class="map" id="map"></div>
+    </div>
+    <div class="conv-inner" id="conv-inner" hidden>
+      <div class="conv-head">
+        <button class="icon-btn back" id="back" aria-label="Back">←</button>
+        <span class="avatar" id="conv-avatar"></span>
+        <div class="grow">
+          <div class="conv-title" id="conv-title"></div>
+          <div class="muted small" id="conv-sub"></div>
+        </div>
+        <button class="icon-btn" id="mute-btn" aria-pressed="false"></button>
+      </div>
+      <div class="msgs" id="msgs" tabindex="-1"></div>
+      <div class="composer">
+        <div class="reply-bar" id="reply-bar" hidden>
+          <div class="grow"><div class="reply-to" id="reply-to"></div><div class="reply-snip" id="reply-snip"></div></div>
+          <button class="icon-btn" id="reply-cancel" aria-label="Cancel reply">✕</button>
+        </div>
+        <div class="mention-pop" id="mention-pop" hidden></div>
+        <div class="compose-row">
+          <textarea id="input" rows="1" placeholder="Message" aria-label="Message"></textarea>
+          <button class="primary" id="send">Send</button>
+        </div>
+        <div class="counter muted small" id="counter"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="emoji-pop" id="emoji-pop" hidden></div>
+
+<dialog class="settings" id="settings">
+  <form method="dialog">
+    <div class="settings-head"><h2>Sounds and notifications</h2><button class="icon-btn" aria-label="Close">✕</button></div>
+    <label class="check"><input type="checkbox" id="set-sound"> Play sounds</label>
+    <div class="set-row"><span>Volume</span><input type="range" id="set-volume" min="0" max="100" step="5"></div>
+    <div id="set-kinds"></div>
+    <p class="muted small">Sounds play when a message arrives in a conversation you aren't looking at.</p>
+
+    <h3>Desktop notifications</h3>
+    <label class="check"><input type="checkbox" id="set-desktop"> Show a notification for alerts above</label>
+    <p class="muted small" id="set-desktop-note"></p>
+
+    <h3>Muted</h3>
+    <label class="check"><input type="checkbox" id="set-break"> Mentions of me still alert in muted channels</label>
+    <p class="muted small">Mute a channel or chat with the bell in its header. Mute a person with 🔕 on one of
+      their channel messages: they stay silent in every channel. Muting only stops sounds and notifications;
+      messages still arrive.</p>
+    <ul class="list" id="set-mutes"></ul>
+    <div class="row">
+      <div class="field"><label for="set-mute-name">Mute a person by name</label><input id="set-mute-name" maxlength="31"></div>
+      <button type="button" id="set-mute-add">Mute</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="assets/chat.js"></script>
+</body>
+</html>

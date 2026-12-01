@@ -67,6 +67,8 @@ Phones and Firefox or Safari can still download the firmware files.
 
 - [**K.I.S.S. Messenger**](guides/kiss-messenger.md): using both devices,
   a wiring diagram for building your own, app compatibility, screenshots.
+- [**Web chat**](guides/web-chat.md): chat from desktop Chrome or Edge through
+  any companion radio, with reactions, replies, mentions and muting.
 - [**Personal Relay**](guides/personal-relay.md): why it exists, setup step by
   step, the `edge` command reference, the packet policy.
 - [**Building and the fork's layout**](guides/building.md): building from

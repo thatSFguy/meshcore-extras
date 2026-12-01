@@ -1,0 +1,70 @@
+# Web chat
+
+[`chat.html`](https://thatsfguy.github.io/meshcore-extras/chat.html) is a
+chat client that runs in the browser and talks to a MeshCore companion radio:
+stock companion firmware or a K.I.S.S. Messenger. It needs desktop Chrome or
+Edge (Windows, Mac, Linux or ChromeOS) and nothing to install.
+
+## Connecting
+
+- **USB:** for USB companion firmware (and the K.I.S.S. Messenger). Pick the
+  radio's serial port.
+- **Bluetooth:** for BLE companion firmware. Pick the radio from the list.
+  nRF52 radios ask for their PIN the first time.
+
+Only one app can use the radio at a time: close the phone app's connection
+first.
+
+## What it does
+
+- Channels and direct messages from the radio's contacts, with unread counts.
+  DMs show *delivered* when the recipient's ACK arrives and are retried up to
+  three times (same timestamp, so the recipient drops duplicates). A failed DM
+  has a *retry* link.
+- **Reactions:** hover a message (tap it on a narrow screen) for 👍 ❤️ 😂, or
+  **+** for the full list. Sent as `r:HHHH:II`, as the phone app does.
+  MeshCore One's reactions are shown too. A reaction whose message isn't in
+  this browser's history shows as "Bob reacted 👍".
+- **Replies:** ↩ quotes the message (`> Sender: first 40 characters`, then a
+  newline). Click a quote to jump to the message it answers.
+- **Mentions:** type `@` for names heard on the channel and contacts, or use
+  **@** on a message. Sent as `@[Name]`. Messages that mention you are
+  highlighted and get an **@** badge.
+- **Heard repeats:** your sent messages show **↻ N**, the number of nodes
+  this radio heard re-broadcasting them. Hover it for their names. This uses
+  the radio's log of every packet it receives. Channel posts are matched
+  exactly (decrypted and compared). DMs are matched by their one-byte
+  addresses and timing, and not counted when two sends to the same contact
+  are too close to tell apart. No badge means no repeat was *heard*, not
+  that none happened: a node that relayed it away from you can't be heard.
+- The byte counter appears near the limit: a channel post also carries
+  "your name: ", and a reply's quote counts too.
+- History is kept in this browser, separately for each radio, and is readable
+  offline.
+
+## Nodes and map
+
+- **Nodes** lists everything the radio knows: contacts, repeaters, rooms and
+  sensors, with filters, hop counts and when each was last heard. Click one
+  for its route (with repeater names), location, distance from your radio
+  and key, and **Message** for contacts. Room login and repeater admin
+  aren't in this page yet; use the phone app for those.
+- **Map** shows every node that shares a location, coloured by type, and
+  your radio if it has a location set. It uses Leaflet and OpenStreetMap
+  tiles, loaded only when you open the map.
+
+## Sounds, notifications and muting
+
+**⋯ → Sounds and notifications** sets a sound (or none) for direct messages,
+channel messages, mentions of you and reactions to your messages, the volume,
+and desktop notifications. Nothing plays for the conversation you're looking
+at.
+
+- **Mute a channel or chat:** the bell in its header. Its unread badge turns
+  grey. Mentions of you still alert unless you turn that off.
+- **Mute a person:** 🔕 on one of their channel messages, or add their name in
+  the settings. They stay silent in every channel.
+
+Muting only silences alerts: messages still arrive. Names on the mesh are not
+authenticated, so muting by name mutes anyone using that name. The settings
+list everything that's muted, with Unmute buttons.
