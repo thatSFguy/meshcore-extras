@@ -90,7 +90,9 @@ session.
 ## Nodes and map
 
 - **Nodes** lists everything the radio knows: contacts, repeaters, rooms and
-  sensors, with filters, hop counts and when each was last heard. Click one
+  sensors, with filters, hop counts and when your radio last heard each one
+  (by your radio's clock: the date inside an advert is the node's own clock,
+  which can be years off; a node's page shows how far off it is). Click one
   for its route (with repeater names), location, distance from your radio
   and key, and **Message** for contacts. Repeaters can be signed in
   to for neighbours, link quality and the command line (below).
@@ -113,6 +115,13 @@ Open a repeater from **Nodes**.
   how this repeater hears the neighbour, and how the neighbour hears this
   repeater. The second one comes from the neighbour's own table, so it shows
   once that has been fetched too (there's a **Fetch** button on the row).
+- A table comes in pages of 14 (4-byte key prefixes), fetched one after
+  another with progress on the button. Each page waits for the time the
+  radio estimates, then asks again with a longer wait, then by flood; an
+  answer to an earlier ask still counts. If a later page never arrives,
+  the pages already received are kept ("12 of 30").
+- A sign-in answer that arrives after the page gave up still signs you in,
+  and the fetch it was for carries on by itself.
 - Quality bands follow LoRa's limits: Strong (≥ 5 dB), Good (≥ 0), Fair
   (≥ −7), Weak (≥ −15), Marginal (below).
 - The **Map** draws a line between repeaters for each link: solid and
@@ -178,7 +187,8 @@ send. Packets from other nodes use their own setting. A node's page also has
 **Flood fallback** (Delivery, on by default): when a route goes quiet, the
 page forgets it so the radio floods, and the reply teaches the radio a new
 route. A DM's last try floods if the first two went over a stored route; a
-sign-in or a neighbour request with no answer is asked once more by flood.
+sign-in with no answer is asked once more by flood, and a neighbour request
+is asked again over the route (with a longer wait) and then by flood.
 A CLI command with no reply isn't resent (commands aren't acknowledged, and
 one could run twice): the route is reset and the console says to send it
 again.
