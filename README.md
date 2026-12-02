@@ -1,8 +1,18 @@
 # MeshCore Extras
 
-The official [MeshCore](https://github.com/meshcore-dev/MeshCore) firmware plus
-extra firmwares and devices, kept in step with upstream releases. Everything
-stock builds and behaves as upstream; the additions live alongside it.
+Browser tools and extra firmware for [MeshCore](https://github.com/meshcore-dev/MeshCore),
+the open-source LoRa mesh messaging firmware: a **web chat client** for any
+MeshCore companion radio, a **web flasher**, the **K.I.S.S. Messenger**
+(a standalone messenger for the LilyGo T-Deck and T-LoRa) and a **Personal
+Relay** for your car. It's a fork of the official firmware, kept in step with
+upstream releases. Everything stock builds and behaves as upstream; the
+additions live alongside it.
+
+**Website:** [thatsfguy.github.io/meshcore-extras](https://thatsfguy.github.io/meshcore-extras/):
+[chat](https://thatsfguy.github.io/meshcore-extras/chat.html) ·
+[install firmware](https://thatsfguy.github.io/meshcore-extras/program.html) ·
+[configure relay](https://thatsfguy.github.io/meshcore-extras/relay.html) ·
+[configure K.I.S.S.](https://thatsfguy.github.io/meshcore-extras/kiss.html)
 
 **Contents**
 
@@ -13,6 +23,21 @@ stock builds and behaves as upstream; the additions live alongside it.
 - [License](#license)
 
 ## What's included
+
+**MeshCore Web Chat:** chat on the mesh from your computer through any
+MeshCore companion radio (stock firmware), over USB or Bluetooth, in desktop
+Chrome or Edge. Nothing to install and no account; messages stay in your
+browser.
+- Channels and DMs, with **reactions, replies and @mentions** in the same
+  formats as the phone apps, so they show properly on both sides.
+- **Heard repeats** on your messages, alert sounds, muting of channels and
+  people, and flood fallback when a route stops working.
+- A **nodes list and map**, room server sign-in, and repeater sign-in with
+  a command line.
+- **Link quality both ways** between repeaters from their neighbour tables,
+  plus links worked out passively from the packets your radio hears.
+- Radio settings (including the 1/2/3-byte path hash) and channel
+  management (public, hashtag and private channels, share links).
 
 **K.I.S.S. Messenger:** a standalone MeshCore messenger, so you can read and
 type messages without a phone.
@@ -45,6 +70,10 @@ V2.1-1.6 with an external GPS module.
 Everything is done in the browser over USB, with **desktop Chrome or Edge**.
 Phones and Firefox or Safari can still download the firmware files.
 
+**To chat**, open the [web chat](https://thatsfguy.github.io/meshcore-extras/chat.html),
+click **USB** or **Bluetooth** and pick your companion radio. No firmware
+change is needed. The steps below are for the extra firmwares.
+
 1. **Install:** open the
    [install page](https://thatsfguy.github.io/meshcore-extras/program.html),
    pick the firmware and your board, and flash it. ESP32 and nRF52 boards
@@ -68,7 +97,7 @@ Phones and Firefox or Safari can still download the firmware files.
 - [**K.I.S.S. Messenger**](guides/kiss-messenger.md): using both devices,
   a wiring diagram for building your own, app compatibility, screenshots.
 - [**Web chat**](guides/web-chat.md): chat from desktop Chrome or Edge through
-  any companion radio, with reactions, replies, mentions and muting.
+  any companion radio: every feature, link quality, storage, troubleshooting.
 - [**Personal Relay**](guides/personal-relay.md): why it exists, setup step by
   step, the `edge` command reference, the packet policy.
 - [**Building and the fork's layout**](guides/building.md): building from

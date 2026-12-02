@@ -3,8 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeshCore Chat</title>
-<meta name="description" content="Chat on MeshCore from the browser through a companion radio over USB or Bluetooth, with reactions, replies and mentions.">
+<title>MeshCore Web Chat: chat through a companion radio in the browser</title>
+<meta name="description" content="Free MeshCore chat in the browser through a companion radio over USB or Bluetooth: channels, DMs, reactions, replies, @mentions, map and repeater tools.">
+<link rel="canonical" href="https://thatsfguy.github.io/meshcore-extras/chat.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MeshCore Extras">
+<meta property="og:title" content="MeshCore Web Chat: chat through a companion radio in the browser">
+<meta property="og:description" content="Free MeshCore chat in the browser through a companion radio over USB or Bluetooth: channels, DMs, reactions, replies, @mentions, map and repeater tools.">
+<meta property="og:url" content="https://thatsfguy.github.io/meshcore-extras/chat.html">
+<meta property="og:image" content="https://thatsfguy.github.io/meshcore-extras/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MeshCore Extras: browser chat, web flasher, K.I.S.S. Messenger and Personal Relay">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="text/plain" title="Summary for AI agents" href="llms.txt">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "WebApplication",
+ "name": "MeshCore Web Chat",
+ "url": "https://thatsfguy.github.io/meshcore-extras/chat.html",
+ "applicationCategory": "CommunicationApplication",
+ "operatingSystem": "Desktop Chrome or Edge (Web Serial, Web Bluetooth)",
+ "browserRequirements": "Requires Web Serial or Web Bluetooth",
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "USD"
+ },
+ "isAccessibleForFree": true,
+ "description": "Chat on a MeshCore LoRa mesh from the browser through any MeshCore companion radio over USB or Bluetooth.",
+ "featureList": [
+  "Channels and direct messages",
+  "Reactions, replies and @mentions compatible with the phone apps",
+  "Heard repeats on sent messages",
+  "Notification sounds and muting",
+  "Nodes list and map",
+  "Room server and repeater sign-in",
+  "Repeater neighbour tables and two-way link quality",
+  "Passive link evidence from received packets",
+  "Repeater command line",
+  "Radio settings and channel management",
+  "Message history kept in the browser"
+ ],
+ "sameAs": "https://github.com/thatSFguy/meshcore-extras/blob/main/guides/web-chat.md"
+}
+</script>
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -67,7 +111,15 @@
       <p class="muted">Connect a companion radio over USB or Bluetooth, then pick a channel or contact.
         Reactions, replies and @mentions use the same text formats as the phone apps, so they show up
         properly on both sides.</p>
-      <p class="muted small">Desktop Chrome or Edge. Messages are kept in this browser, per radio.</p>
+      <ul class="muted small features">
+        <li>Channels and DMs, with reactions, replies and @mentions</li>
+        <li>Heard repeats on your messages, alert sounds and muting</li>
+        <li>Nodes list and map; room and repeater sign-in</li>
+        <li>Repeater neighbours, two-way link quality and command line</li>
+        <li>Radio settings and channels</li>
+      </ul>
+      <p class="muted small">Desktop Chrome or Edge. Messages are kept in this browser, per radio.
+        <a href="https://github.com/thatSFguy/meshcore-extras/blob/main/guides/web-chat.md">Guide</a></p>
     </div>
     <div class="node-view" id="node-view" hidden></div>
     <div class="node-view" id="radio-view" hidden></div>

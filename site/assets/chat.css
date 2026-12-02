@@ -66,6 +66,7 @@ body.chat-page { height: 100vh; height: 100dvh; display: flex; flex-direction: c
 /* conversation */
 main.conv { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 0; }
 .empty-conv { margin: auto; max-width: 440px; padding: 24px 16px; text-align: center; }
+.empty-conv .features { text-align: left; display: inline-block; margin: 4px auto 8px; padding-left: 20px; }
 .conv-inner { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .conv-inner[hidden] { display: none; }
 .conv-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }

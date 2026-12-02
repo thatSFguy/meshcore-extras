@@ -1,0 +1,39 @@
+# MeshCore Extras
+
+> Browser tools and extra firmware for MeshCore, the open-source LoRa mesh
+> messaging firmware (https://github.com/meshcore-dev/MeshCore). Everything
+> runs in the browser with no install and no account: a chat client for any
+> MeshCore companion radio, a firmware installer, and setup pages for two
+> extra firmwares. MIT licensed, free, not affiliated with the MeshCore project.
+
+The web pages talk to radios over Web Serial (USB) and Web Bluetooth, so they
+need desktop Chrome or Edge.
+Firefox and Safari can browse the site and download firmware files only.
+Nothing is sent to a server: messages and settings stay in the browser.
+
+## Web pages
+
+- [MeshCore Web Chat](https://thatsfguy.github.io/meshcore-extras/chat.html): chat on a MeshCore mesh through any companion radio (stock MeshCore companion firmware, USB or BLE). Channels and DMs; reactions, replies and @mentions in the same formats as the MeshCore phone apps; heard repeats on sent messages; notification sounds and muting; nodes list and map; room server and repeater sign-in; repeater neighbour tables with two-way link quality; passive link evidence from received packets; repeater command line; radio settings (including 1/2/3-byte path hashes); channel management (public, hashtag, private, share links); flood fallback when a route fails; history cached per radio.
+- [Install firmware](https://thatsfguy.github.io/meshcore-extras/program.html): flash the K.I.S.S. Messenger or Personal Relay. ESP32 and nRF52 boards flash in the browser; .uf2, .bin, .zip and .hex files for the rest.
+- [Configure Personal Relay](https://thatsfguy.github.io/meshcore-extras/relay.html): owners, channels, home detection and radio settings over USB.
+- [Configure K.I.S.S. Messenger](https://thatsfguy.github.io/meshcore-extras/kiss.html): name, radio and channels over USB.
+
+## Firmware
+
+- K.I.S.S. Messenger: a standalone MeshCore messenger, no phone needed. LilyGo T-Deck (colour UI like the phone app, emoji, reactions, replies) and LilyGo T-LoRa V2.1-1.6 with an M5Stack CardKB keyboard.
+- Personal Relay: a relay for a parked car that gives your own companion radios one extra hop into the mesh. It forwards only what they send, copies back only what's meant for them, never advertises itself, and can pause while parked at home. Runs on any board with a stock MeshCore repeater build.
+- GPS companion: the stock Bluetooth companion for the LilyGo T-LoRa V2.1-1.6 with an external GPS module.
+
+## Guides
+
+- [Web chat guide](https://raw.githubusercontent.com/thatSFguy/meshcore-extras/main/guides/web-chat.md): every chat feature, how link quality and heard repeats are worked out, storage and troubleshooting.
+- [K.I.S.S. Messenger guide](https://raw.githubusercontent.com/thatSFguy/meshcore-extras/main/guides/kiss-messenger.md): using both devices, wiring, app compatibility.
+- [Personal Relay guide](https://raw.githubusercontent.com/thatSFguy/meshcore-extras/main/guides/personal-relay.md): setup, the `edge` command reference, the packet policy.
+- [Building](https://raw.githubusercontent.com/thatSFguy/meshcore-extras/main/guides/building.md): building from source and the fork's layout.
+
+## Optional
+
+- [Source code](https://github.com/thatSFguy/meshcore-extras): GitHub repository (a fork of meshcore-dev/MeshCore).
+- [README](https://raw.githubusercontent.com/thatSFguy/meshcore-extras/main/README.md)
+- [Releases](https://github.com/thatSFguy/meshcore-extras/releases): firmware files.
+- [Issues](https://github.com/thatSFguy/meshcore-extras/issues): bugs and feature requests for this fork's firmware and site.

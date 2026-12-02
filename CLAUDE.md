@@ -128,7 +128,11 @@ from unpkg, lazy-loaded; history in IndexedDB per radio, settings and mutes
 in localStorage). `theme.js` (in every page's head) adds the Auto/Light/Dark
 toggle: dark colours sit under both the system media query (unless
 `data-theme="light"`) and `:root[data-theme="dark"]`, so define new colours
-in both. Desktop Chrome/Edge only for USB.
+in both. Desktop Chrome/Edge only for USB. For search engines and AI
+agents every page's head has a description, canonical URL, Open Graph tags
+and schema.org JSON-LD; `sitemap.xml` and `llms.txt` list the pages: update
+them when adding or repurposing a page (`tools/gen_og_image.py` makes
+`assets/og-image.png`).
 `.github/workflows/github-pages.yml` (manual) builds the K.I.S.S. firmware,
 downloads the newest published personal-relay release (.bin/.uf2/.zip/.hex), and runs
 `tools/build_site_manifest.py` to index `site/firmware/` (chip family read from
