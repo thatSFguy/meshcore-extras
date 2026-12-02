@@ -57,7 +57,15 @@ The project website does everything over USB, with no tools to install:
 | [**Install firmware**](https://thatsfguy.github.io/meshcore-extras/program.html) | Pick Personal Relay or K.I.S.S. Messenger and your board. ESP32 boards flash straight from the browser. nRF52 boards (RAK4631, T1000-E, …) do too: enter DFU mode, optionally erase, then install the OTA `.zip`; a `.uf2` to drag onto the board's USB drive is offered as well. RP2040 boards get a `.uf2`; STM32 boards get a `.hex`. |
 | [**Configure relay**](https://thatsfguy.github.io/meshcore-extras/relay.html) | Owners, group channels, echo suppression, home detection, options, name, admin password and radio (with presets), plus a command console. |
 | [**Configure K.I.S.S.**](https://thatsfguy.github.io/meshcore-extras/kiss.html) | Name, radio (with presets), channels, including creating or joining a private channel. Also sets the device clock from your computer. |
+| [**Chat**](https://thatsfguy.github.io/meshcore-extras/chat.html) | A chat client for any companion radio over USB or Bluetooth; see the [web chat guide](web-chat.md). |
 
 The site lives in `site/` and is published by the *Build and deploy site to
 GitHub Pages* workflow (run it manually from the Actions tab). It serves the
 newest published *Personal Relay* release and a K.I.S.S. build of `main`.
+
+For search engines and AI agents, each page has a description, a canonical
+URL, Open Graph tags and schema.org JSON-LD in its `<head>`; keep them in step
+when a page's purpose changes. `site/sitemap.xml` lists the pages,
+`site/llms.txt` is a plain-text summary with links for AI agents (the
+[llms.txt](https://llmstxt.org/) convention), and `site/assets/og-image.png`
+is the link-preview image, made by `tools/gen_og_image.py`.
