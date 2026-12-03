@@ -796,6 +796,7 @@ function openRoomDialog(contact) {
   $("#room-remember").checked = saved != null;
   $("#room-status").textContent = "";
   $("#room-status").className = "small";
+  pwLongNote();
   $("#room-go").disabled = false;
   $("#room-dialog").showModal();
   $("#room-pw").focus();
@@ -887,6 +888,8 @@ $("#room-btn").addEventListener("click", async () => {
   toast(`Signed out of ${info.contact.name}`);
 });
 $("#room-close").addEventListener("click", () => $("#room-dialog").close());
+const pwLongNote = () => { $("#room-pw-long").hidden = new TextEncoder().encode($("#room-pw").value).length <= 15; };
+$("#room-pw").addEventListener("input", pwLongNote);
 $("#room-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const contact = roomDialogFor;
@@ -983,6 +986,31 @@ function renderNodes() {
   }));
 }
 
+// Deletes a node from the radio's contacts. Its chat history, saved password
+// and mutes stay in this browser, so they're back if the node is added again.
+async function deleteNode(c) {
+  const autoAdd = !(self?.manualAddContacts & 1);
+  if (!confirm(`Delete ${c.name} from the radio's contacts?\n\n` +
+    (autoAdd ? "It will be added again the next time the radio hears its advert (turn off automatic adding in Radio settings to stop that)."
+             : "It won't come back unless you add it again.") +
+    (c.type === ADV_TYPE.CHAT || c.type === ADV_TYPE.ROOM ? "\n\nThe chat history stays in this browser." : ""))) return;
+  try {
+    if (roomSessions.has(c.pubKey)) {
+      try { await comp.logout(c.pubKey); } catch {}
+      roomSessions.delete(c.pubKey);
+      saveRoomSessions();
+    }
+    await comp.removeContact(c.pubKey);
+  } catch (e) { toast(e.message); return; }
+  contacts = contacts.filter((x) => x.pubKey !== c.pubKey);
+  store.set(`${dev}:contacts`, contacts);
+  if (current === dmConv(c.pubKey)) { current = null; saveView(); }
+  openNode = null;
+  saveView();
+  setTab(tab);   // back to that tab's main view, without the deleted node
+  toast(`${c.name} deleted`);
+}
+
 function showNode(pubKey) {
   const c = contacts.find((x) => x.pubKey === pubKey);
   if (!c) { openNode = null; showMain("empty"); return; }
@@ -1017,6 +1045,7 @@ function showNode(pubKey) {
         ${hasLoc(c) ? `<button id="node-map">Show on map</button>` : ""}
         ${c.pathLen !== 0xff && comp.connected ? `<button id="node-reset" title="Forget the stored route; the next send floods and learns a new one">Reset route</button>` : ""}
         <button id="node-copy">Copy key</button>
+        ${comp.connected ? `<button class="danger" id="node-delete">Delete…</button>` : ""}
       </div>
       ${isRep ? neighboursHtml(c) : ""}
       ${passiveHtml(c)}
@@ -1035,6 +1064,7 @@ function showNode(pubKey) {
   $("#node-reset")?.addEventListener("click", async () => {
     try { await floodNext(c); toast(`${c.name}: route reset, the next send floods`); showNode(c.pubKey); } catch (e) { toast(e.message); }
   });
+  $("#node-delete")?.addEventListener("click", () => deleteNode(c));
   $("#node-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(c.pubKey); toast("Key copied"); } catch { toast("Couldn't copy"); }
   });

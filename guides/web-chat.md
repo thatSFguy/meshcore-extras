@@ -96,6 +96,10 @@ session.
   for its route (with repeater names), location, distance from your radio
   and key, and **Message** for contacts. Repeaters can be signed in
   to for neighbours, link quality and the command line (below).
+- **Delete…** on a node's page removes it from the radio's contacts. With
+  automatic adding on (Radio settings), it comes back the next time the
+  radio hears its advert. Its chat history, saved password and mutes stay in
+  the browser, so they're there again if it's re-added.
 - **Map** shows every node that shares a location, coloured by type, and
   your radio if it has a location set. It uses Leaflet and OpenStreetMap
   tiles, loaded only when you open the map.
@@ -109,6 +113,8 @@ Open a repeater from **Nodes**.
   reply appears below it. A blank or guest password signs in read-only: no
   command line, but enough for neighbours. A repeater says nothing when it
   refuses a password, so a wrong one looks like no reply.
+  MeshCore uses only the first 15 characters of a password, so a longer one
+  works: paste it whole and only its first 15 are sent.
 - **Fetch neighbours** reads the repeater's table of other repeaters it hears
   directly, with the SNR it hears them at (signing in first with the saved
   password, or a blank one). Each row shows **both directions** of the link:

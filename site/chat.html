@@ -175,7 +175,8 @@
   <form id="room-form">
     <div class="settings-head"><h2 id="room-title">Sign in</h2><button type="button" class="icon-btn" id="room-close" aria-label="Close">✕</button></div>
     <p class="muted small" id="room-about"></p>
-    <div class="field"><label for="room-pw" id="room-pw-label">Password</label><input id="room-pw" type="password" maxlength="15" autocomplete="off"></div>
+    <div class="field"><label for="room-pw" id="room-pw-label">Password</label><input id="room-pw" type="password" maxlength="64" autocomplete="off"></div>
+    <p class="muted small" id="room-pw-long" hidden>MeshCore uses only the first 15 characters of a password (it keeps only those when the password is set), so a longer one still works: only its first 15 are sent.</p>
     <p class="muted small" id="room-hint"></p>
     <label class="check"><input type="checkbox" id="room-remember"> <span id="room-remember-text">Remember on this computer</span></label>
     <p class="small" id="room-status" role="status"></p>
