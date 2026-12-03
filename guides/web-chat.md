@@ -96,6 +96,14 @@ session.
   for its route (with repeater names), location, distance from your radio
   and key, and **Message** for contacts. Repeaters can be signed in
   to for neighbours, link quality and the command line (below).
+- **Contact links:** a `meshcore://contact/add?…` link in a message is
+  clickable, and **Add contact…** in the menu takes a pasted one. Either way
+  you see the name, type and key first, and nothing is added until you click
+  **Add to radio**. A contact card isn't signed, so it's only as trustworthy
+  as whoever sent it; a signed advert link (`meshcore://<hex>`, from MeshCore
+  Open) is checked against its signature. Channel links open the channel
+  form instead. **Share** on a node's page, and **Share my contact** in Radio
+  settings, copy a link the MeshCore apps can add.
 - **Delete…** on a node's page removes it from the radio's contacts. With
   automatic adding on (Radio settings), it comes back the next time the
   radio hears its advert. Its chat history, saved password and mutes stay in

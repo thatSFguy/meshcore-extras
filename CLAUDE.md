@@ -119,7 +119,7 @@ binary protocol over Web Serial). `chat.html` (a chat client for any companion
 over Web Serial or Web Bluetooth: `companion.js` protocol, `meshtext.js`
 reactions/replies/mentions ported from the phone app and `KissText.h`, keep
 them in step; `sounds.js` Web Audio alerts; `repeats.js` heard repeats from the RX log,
-after the phone app's MessageRepeats.kt; `neighbours.js` repeater neighbour tables
+after the phone app's MessageRepeats.kt; `contactlink.js` meshcore:// contact cards and signed advert links (after the phone app's ShareUri.kt); `neighbours.js` repeater neighbour tables
 (REQ_TYPE_GET_NEIGHBOURS via CMD_SEND_BINARY_REQ) and two-way link quality,
 after NeighbourLinks.kt; room/repeater sign-in and a repeater CLI; `passive.js`
 link evidence from the RX log (inbound SNR per last hop, "heard me" from our

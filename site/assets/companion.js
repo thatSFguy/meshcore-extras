@@ -9,7 +9,7 @@ export const hasBluetooth = typeof navigator !== "undefined" && "bluetooth" in n
 const CMD = {
   APP_START: 1, SEND_TXT_MSG: 2, SEND_CHANNEL_TXT_MSG: 3, GET_CONTACTS: 4, GET_DEVICE_TIME: 5,
   SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SET_ADVERT_NAME: 8, SYNC_NEXT_MESSAGE: 10, SET_RADIO_PARAMS: 11,
-  SET_RADIO_TX_POWER: 12, RESET_PATH: 13, SET_ADVERT_LATLON: 14, REMOVE_CONTACT: 15, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
+  SET_RADIO_TX_POWER: 12, RESET_PATH: 13, SET_ADVERT_LATLON: 14, REMOVE_CONTACT: 15, ADD_UPDATE_CONTACT: 9, IMPORT_CONTACT: 18, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
   SET_OTHER_PARAMS: 38, SET_PATH_HASH_MODE: 61,
   LOGOUT: 29, GET_CHANNEL: 31, SET_CHANNEL: 32, SEND_BINARY_REQ: 50,
 };
@@ -357,6 +357,34 @@ export class Companion {
     f[0] = CMD.RESET_PATH;
     f.set(unhex(pubKeyHex), 1);
     return this._ok(f, "Reset route");
+  }
+
+  // Writes a contact straight into the radio's table, with no route (the
+  // first message floods). Throws when the table is full.
+  async addContact({ pubKey, type, name, timestamp = 0, lat = null, lon = null }) {
+    const hasLoc = lat != null && lon != null;
+    const f = new Uint8Array(1 + 32 + 3 + 64 + 32 + 4 + (hasLoc ? 8 : 0));
+    f[0] = CMD.ADD_UPDATE_CONTACT;
+    f.set(unhex(pubKey), 1);
+    f[33] = type;
+    f[34] = 0;          // flags
+    f[35] = 0xff;       // no route yet
+    f.set(enc.encode(name).subarray(0, 31), 100);
+    putU32(f, 132, timestamp);
+    if (hasLoc) { putU32(f, 136, Math.round(lat * 1e6) >>> 0); putU32(f, 140, Math.round(lon * 1e6) >>> 0); }
+    const r = await this.request(f);
+    if (r[0] === RESP.OK) return;
+    throw new Error(r[0] === RESP.ERR && r[1] === 3 ? "The radio's contact list is full: delete a node first" : "The radio refused the contact");
+  }
+
+  // Hands a signed advert packet to the radio, which checks it and adds the
+  // node as if it had heard the advert (so only when automatic adding is on).
+  async importContact(raw) {
+    const f = new Uint8Array(1 + raw.length);
+    f[0] = CMD.IMPORT_CONTACT;
+    f.set(raw, 1);
+    const r = await this.request(f);
+    if (r[0] !== RESP.OK) throw new Error("The radio refused the advert");
   }
 
   // Deletes a contact from the radio. Resolves true when deleted, false when

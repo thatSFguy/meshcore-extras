@@ -11,6 +11,7 @@ import { hasSerial, toast } from "./serial.js";
 import * as T from "./meshtext.js";
 import { SOUNDS, play, unlock } from "./sounds.js";
 import * as R from "./repeats.js";
+import * as CL from "./contactlink.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -986,6 +987,102 @@ function renderNodes() {
   }));
 }
 
+// ---------------------------------------------------------------- contact links
+
+async function copyContactLink(name, pubKey, type) {
+  const link = CL.contactLink(name, pubKey, type);
+  try { await navigator.clipboard.writeText(link); toast("Contact link copied: paste it into a message or the MeshCore app"); }
+  catch { prompt("Copy this contact link:", link); }
+}
+
+let contactPending = null;   // the parsed link awaiting confirmation
+function openContactDialog(link) {
+  $("#contact-link").value = link;
+  $("#contact-status").textContent = "";
+  $("#contact-status").className = "small";
+  $("#contact-dialog").showModal();
+  checkContactLink();
+  if (!link) $("#contact-link").focus();
+}
+
+// Shows what the link would add, and why it can or can't be trusted.
+async function checkContactLink() {
+  const text = $("#contact-link").value;
+  const pv = $("#contact-preview");
+  contactPending = null;
+  $("#contact-go").disabled = true;
+  if (!text.trim()) { pv.innerHTML = ""; return; }
+  const r = CL.parseContactLink(text);
+  if (r.error) { pv.innerHTML = `<p class="small err-text">${esc(r.error)}</p>`; return; }
+  if (r.kind === "advert") r.verified = await CL.verifyAdvert(r);
+  if ($("#contact-link").value !== text) return;   // changed while checking
+  const known = contacts.find((c) => c.pubKey === r.pubKey);
+  const isSelf = self?.pubKey === r.pubKey;
+  const trust = r.kind === "card"
+    ? "A contact card isn't signed: the name and key are only as trustworthy as whoever sent the link. If in doubt, check the key with them."
+    : r.verified === true ? "Signed advert: the signature checks out, so this key really did publish this name."
+    : r.verified === false ? "Signed advert, but the signature does NOT match. Don't add it."
+    : "Signed advert: your radio checks the signature when adding it.";
+  pv.innerHTML = `<dl class="kv">
+      <dt>Name</dt><dd>${r.name ? esc(r.name) : `<span class="muted">(none)</span>`}</dd>
+      <dt>Type</dt><dd>${TYPE_NAMES[r.type] || `Type ${r.type}`}</dd>
+      <dt>Public key</dt><dd class="mono small">${r.pubKey}</dd>
+      ${r.kind === "advert" && r.lat != null ? `<dt>Location</dt><dd>${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}</dd>` : ""}
+    </dl>
+    <p class="small ${r.verified === false ? "err-text" : "muted"}">${trust}</p>
+    ${known ? `<p class="small">Already in your contacts as <strong>${esc(known.name)}</strong>.</p>` : ""}
+    ${isSelf ? `<p class="small">That's this radio.</p>` : ""}`;
+  if (known || isSelf || r.verified === false) return;
+  if (!comp.connected) { pv.insertAdjacentHTML("beforeend", `<p class="small">Connect the radio to add it.</p>`); return; }
+  if (r.kind === "card" && !r.name) { pv.insertAdjacentHTML("beforeend", `<p class="small err-text">The link has no name.</p>`); return; }
+  contactPending = r;
+  $("#contact-go").disabled = false;
+}
+
+async function addPendingContact() {
+  const r = contactPending;
+  if (!r) return;
+  const st = $("#contact-status");
+  $("#contact-go").disabled = true;
+  st.className = "small";
+  st.textContent = "Adding…";
+  try {
+    if (r.kind === "advert" && r.verified !== true) {
+      // the browser couldn't check it: let the radio verify and add it
+      if (self?.manualAddContacts & 1) throw new Error("This browser can't check the advert's signature, and your radio only checks it while adding nodes automatically (Radio settings → Contacts).");
+      await comp.importContact(r.raw);
+    } else {
+      await comp.addContact({ pubKey: r.pubKey, type: r.type, name: r.name || r.pubKey.slice(0, 8),
+        timestamp: r.kind === "advert" ? r.timestamp : 0, lat: r.lat ?? null, lon: r.lon ?? null });
+    }
+    contacts = await comp.getContacts();
+    store.set(`${dev}:contacts`, contacts);
+    renderLists();
+    if (!contacts.some((c) => c.pubKey === r.pubKey)) throw new Error("The radio didn't keep it (it may have rejected the advert's signature).");
+    $("#contact-dialog").close();
+    toast(`${r.name || "Contact"} added`);
+    if (r.type === ADV_TYPE.CHAT || r.type === ADV_TYPE.ROOM) openConv(dmConv(r.pubKey));
+    else { setTab("nodes"); showNode(r.pubKey); }
+  } catch (e) {
+    st.className = "small err-text";
+    st.textContent = e.message;
+    $("#contact-go").disabled = false;
+  }
+}
+
+$("#contact-link").addEventListener("input", checkContactLink);
+$("#contact-close").addEventListener("click", () => $("#contact-dialog").close());
+$("#contact-form").addEventListener("submit", (e) => { e.preventDefault(); addPendingContact(); });
+$("#msgs").addEventListener("click", (e) => {
+  const a = e.target.closest("a.mc-link");
+  if (!a) return;
+  e.preventDefault();
+  const link = a.dataset.mclink;
+  if (!comp.connected && /^meshcore:\/\/channel\/add/i.test(link)) { toast("Connect the radio to add the channel"); return; }
+  if (/^meshcore:\/\/channel\/add/i.test(link)) { addKind = "join"; showChannels().then(() => { const k = $("#ch-key"); if (k) { k.value = link; k.dispatchEvent(new Event("input")); k.scrollIntoView({ block: "center" }); } }); return; }
+  openContactDialog(link);
+});
+
 // Deletes a node from the radio's contacts. Its chat history, saved password
 // and mutes stay in this browser, so they're back if the node is added again.
 async function deleteNode(c) {
@@ -1045,6 +1142,7 @@ function showNode(pubKey) {
         ${hasLoc(c) ? `<button id="node-map">Show on map</button>` : ""}
         ${c.pathLen !== 0xff && comp.connected ? `<button id="node-reset" title="Forget the stored route; the next send floods and learns a new one">Reset route</button>` : ""}
         <button id="node-copy">Copy key</button>
+        <button id="node-share" title="Copy a meshcore:// contact link that the MeshCore apps can add">Share</button>
         ${comp.connected ? `<button class="danger" id="node-delete">Delete…</button>` : ""}
       </div>
       ${isRep ? neighboursHtml(c) : ""}
@@ -1065,6 +1163,7 @@ function showNode(pubKey) {
     try { await floodNext(c); toast(`${c.name}: route reset, the next send floods`); showNode(c.pubKey); } catch (e) { toast(e.message); }
   });
   $("#node-delete")?.addEventListener("click", () => deleteNode(c));
+  $("#node-share").addEventListener("click", () => copyContactLink(c.name, c.pubKey, c.type));
   $("#node-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(c.pubKey); toast("Key copied"); } catch { toast("Couldn't copy"); }
   });
@@ -1436,6 +1535,7 @@ function showRadioSettings() {
       <div class="node-section">
         <h3>Name</h3>
         <form class="cli-row" id="rs-name-form"><input id="rs-name" maxlength="31" value="${esc(me.name)}"><button class="primary">Save</button></form>
+        <div class="actions"><button type="button" id="rs-share" title="Copy a meshcore:// contact link to send to someone, so they can add this radio">Share my contact</button></div>
       </div>
 
       <div class="node-section">
@@ -1514,6 +1614,7 @@ function showRadioSettings() {
   const otherParams = (over) => comp.setOtherParams({ manualAddContacts: me.manualAddContacts, telemetry: me.telemetry, advertLocPolicy: me.advertLocPolicy, multiAcks: me.multiAcks, ...over });
 
   $("#radio-back").addEventListener("click", () => { $("#app").classList.remove("in-conv"); showMain("empty"); });
+  $("#rs-share").addEventListener("click", () => copyContactLink(me.name, me.pubKey, ADV_TYPE.CHAT));
   $("#rs-name-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const n = $("#rs-name").value.trim();
@@ -1864,7 +1965,10 @@ function richText(text) {
   const me = self?.name?.trim().toLowerCase();
   const out = [];
   let i = 0;
-  const linkify = (s) => esc(s).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  const linkify = (s) => esc(s)
+    .replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)
+    // meshcore:// links open a check-and-confirm dialog, never act directly
+    .replace(/\bmeshcore:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/gi, (u) => `<a href="#" class="mc-link" data-mclink="${u}">${u}</a>`);
   for (const s of T.mentionSpans(text)) {
     out.push(linkify(text.substring(i, s.start)));
     const mine = s.name.trim().toLowerCase() === me;
@@ -2113,6 +2217,7 @@ $("#menu").addEventListener("click", async (e) => {
     if (act === "refresh") { await reloadLists(); toast("Reloaded"); }
     if (act === "radio") showRadioSettings();
     if (act === "channels") showChannels();
+    if (act === "add-contact") openContactDialog("");
     if (act === "disconnect") { userDisconnected = true; clearTimeout(reconnectTimer); await comp.disconnect(); }
     if (act === "settings") openSettings();
   } catch (err) { toast(err.message); }
