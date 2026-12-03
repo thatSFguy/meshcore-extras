@@ -87,6 +87,7 @@
       <div class="menu" id="menu" hidden>
         <button data-act="advert-zero">Send advert (zero hop)</button>
         <button data-act="advert-flood">Send advert (flood)</button>
+        <button data-act="add-contact">Add contact…</button>
         <button data-act="channels">Channels…</button>
         <button data-act="radio">Radio settings…</button>
         <button data-act="refresh">Reload contacts and channels</button>
@@ -181,6 +182,18 @@
     <label class="check"><input type="checkbox" id="room-remember"> <span id="room-remember-text">Remember on this computer</span></label>
     <p class="small" id="room-status" role="status"></p>
     <div class="actions"><button type="submit" class="primary" id="room-go">Sign in</button></div>
+  </form>
+</dialog>
+
+<dialog class="settings" id="contact-dialog">
+  <form id="contact-form">
+    <div class="settings-head"><h2>Add contact</h2><button type="button" class="icon-btn" id="contact-close" aria-label="Close">✕</button></div>
+    <p class="muted small">Paste a contact link from the MeshCore app or another node's owner:
+      <span class="mono">meshcore://contact/add?…</span> or a signed <span class="mono">meshcore://…</span> advert.</p>
+    <div class="field"><label for="contact-link">Contact link</label><textarea id="contact-link" class="mono" rows="3" autocomplete="off" spellcheck="false"></textarea></div>
+    <div id="contact-preview"></div>
+    <p class="small" id="contact-status" role="status"></p>
+    <div class="actions"><button type="submit" class="primary" id="contact-go" disabled>Add to radio</button></div>
   </form>
 </dialog>
 

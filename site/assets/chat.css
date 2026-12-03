@@ -240,3 +240,8 @@ dialog.settings::backdrop { background: rgb(0 0 0 / 0.35); }
 .link-btn { border: 0; background: transparent; color: var(--accent); padding: 0; font-size: 0.75rem; text-transform: none; letter-spacing: 0; }
 .link-btn:hover:not(:disabled) { text-decoration: underline; }
 @media (max-width: 760px) { .chan-acts { white-space: normal; } }
+.err-text { color: var(--danger); }
+#contact-dialog .field textarea { width: 100%; box-sizing: border-box; word-break: break-all; resize: vertical; }
+#contact-preview .kv { margin: 10px 0 4px; }
+#contact-preview .kv dd { word-break: break-all; }
+.bubble a.mc-link { word-break: break-all; }
