@@ -220,8 +220,9 @@ function nextTs() {
 function setConnected(on) {
   $("#dot").classList.toggle("on", on);
   $("#connect-row").hidden = on;
-  $("#menu-btn").hidden = !on;
   $("#menu").hidden = true;
+  // the menu stays for backup and settings; radio commands need the radio
+  for (const b of document.querySelectorAll("#menu .radio-only")) b.hidden = !on;
   renderMe();
 }
 
@@ -2220,6 +2221,7 @@ $("#menu").addEventListener("click", async (e) => {
     if (act === "add-contact") openContactDialog("");
     if (act === "disconnect") { userDisconnected = true; clearTimeout(reconnectTimer); await comp.disconnect(); }
     if (act === "settings") openSettings();
+    if (act === "backup") openBackup();
   } catch (err) { toast(err.message); }
 });
 $("#search").addEventListener("input", () => { renderLists(); if (tab === "map") updateMap(); });
@@ -2324,6 +2326,121 @@ const addPersonMute = () => {
 };
 $("#set-mute-add").addEventListener("click", addPersonMute);
 $("#set-mute-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addPersonMute(); } });
+
+// ---------------------------------------------------------------- backup and restore
+
+// One JSON file with everything kept in this browser: every "mcchat:" entry of
+// localStorage (as stored, so nothing is re-encoded) and every message record.
+const BACKUP_APP = "meshcore-chat-backup";
+let backupPending = null;
+
+function openBackup() {
+  backupPending = null;
+  $("#backup-file").value = "";
+  $("#backup-status").textContent = "";
+  $("#backup-status").className = "small";
+  $("#backup-restore").disabled = true;
+  $("#backup-dialog").showModal();
+}
+
+async function dbAll() {
+  const d = await db();
+  return await new Promise((resolve, reject) => {
+    const r = d.transaction("messages").objectStore("messages").getAll();
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+async function saveBackup() {
+  const storage = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k.startsWith("mcchat:")) storage[k.slice(7)] = localStorage.getItem(k);
+  }
+  const messages = (await dbAll()).map(({ id, ...m }) => m);
+  const data = { app: BACKUP_APP, version: 1, saved: new Date().toISOString(), storage, messages };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: `meshcore-chat-backup-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  const status = $("#backup-status");
+  status.className = "small";
+  status.textContent = `Saved ${messages.length} messages and ${Object.keys(storage).length} settings entries.`;
+}
+
+// Reads and checks a backup file; says what's in it before anything is written.
+async function checkBackupFile() {
+  const status = $("#backup-status");
+  backupPending = null;
+  $("#backup-restore").disabled = true;
+  status.className = "small";
+  status.textContent = "";
+  const file = $("#backup-file").files[0];
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { data = null; }
+  const ok = data && data.app === BACKUP_APP && data.storage && typeof data.storage === "object" && Array.isArray(data.messages)
+    && Object.values(data.storage).every((v) => typeof v === "string")
+    && data.messages.every((m) => m && typeof m === "object" && typeof m.dev === "string" && typeof m.conv === "string");
+  if (!ok) { status.className = "small err-text"; status.textContent = "That isn't a backup from this page."; return; }
+  if (data.version > 1) { status.className = "small err-text"; status.textContent = "That backup is from a newer version of this page: reload the page and try again."; return; }
+  const radios = new Set(data.messages.map((m) => m.dev));
+  for (const k of Object.keys(data.storage)) { const m = k.match(/^(.+):contacts$/); if (m) radios.add(m[1]); }
+  let tables = 0;
+  try { tables = Object.keys(JSON.parse(data.storage.nbrs || "{}")).length; } catch {}
+  const when = Date.parse(data.saved) ? ` from ${new Date(data.saved).toLocaleString()}` : "";
+  status.textContent = `Backup${when}: ${radios.size} radio${radios.size === 1 ? "" : "s"}, ${data.messages.length} messages, ${tables} neighbour table${tables === 1 ? "" : "s"}.`;
+  backupPending = data;
+  $("#backup-restore").disabled = false;
+}
+
+// Same message, whichever browser stored it.
+const msgKey = (m) => JSON.stringify([m.dev, m.conv, m.at, m.ts, !!m.out, m.sender ?? "", m.text ?? ""]);
+
+async function restoreBackup() {
+  const data = backupPending;
+  if (!data) return;
+  const status = $("#backup-status");
+  $("#backup-restore").disabled = true;
+  try {
+    // neighbour tables: keep whichever copy of each was fetched last
+    const mine = store.get("nbrs", {});
+    let theirs = {};
+    try { theirs = JSON.parse(data.storage.nbrs || "{}"); } catch {}
+    for (const [k, t] of Object.entries(theirs)) if (!mine[k] || (t?.at || 0) > (mine[k].at || 0)) mine[k] = t;
+    for (const [k, v] of Object.entries(data.storage)) {
+      if (k === "nbrs") continue;
+      if (k === "lastDev" && localStorage.getItem("mcchat:lastDev")) continue;   // keep this browser's radio
+      localStorage.setItem("mcchat:" + k, v);
+    }
+    localStorage.setItem("mcchat:nbrs", JSON.stringify(mine));
+
+    const have = new Set((await dbAll()).map(msgKey));
+    const add = data.messages.filter((m) => !have.has(msgKey(m)));
+    const d = await db();
+    await new Promise((resolve, reject) => {
+      const tx = d.transaction("messages", "readwrite");
+      const s = tx.objectStore("messages");
+      for (const { id, ...m } of add) s.add(m);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    status.className = "small";
+    status.textContent = `Restored ${add.length} messages. Reloading…`;
+    setTimeout(() => location.reload(), 800);
+  } catch (e) {
+    status.className = "small err-text";
+    status.textContent = `Restore failed: ${e.message || e}` + (e?.name === "QuotaExceededError" ? " (the browser is out of storage space)" : "");
+    $("#backup-restore").disabled = false;
+  }
+}
+
+$("#backup-save").addEventListener("click", () => saveBackup().catch((e) => toast(`Backup failed: ${e.message || e}`)));
+$("#backup-file").addEventListener("change", checkBackupFile);
+$("#backup-restore").addEventListener("click", restoreBackup);
 
 // ---------------------------------------------------------------- start
 

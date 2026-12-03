@@ -44,7 +44,8 @@
   "Passive link evidence from received packets",
   "Repeater command line",
   "Radio settings and channel management",
-  "Message history kept in the browser"
+  "Message history kept in the browser",
+  "Backup and restore of everything kept in the browser"
  ],
  "sameAs": "https://github.com/thatSFguy/meshcore-extras/blob/main/guides/web-chat.md"
 }
@@ -78,21 +79,22 @@
           <div class="me-name" id="me-name">Not connected</div>
           <div class="muted small" id="me-sub">Connect a companion radio</div>
         </div>
-        <button class="icon-btn" id="menu-btn" title="More" aria-label="More" hidden>⋯</button>
+        <button class="icon-btn" id="menu-btn" title="More" aria-label="More">⋯</button>
       </div>
       <div class="connect-row" id="connect-row">
         <button class="primary" id="connect-usb">USB</button>
         <button class="primary" id="connect-ble">Bluetooth</button>
       </div>
       <div class="menu" id="menu" hidden>
-        <button data-act="advert-zero">Send advert (zero hop)</button>
-        <button data-act="advert-flood">Send advert (flood)</button>
-        <button data-act="add-contact">Add contact…</button>
-        <button data-act="channels">Channels…</button>
-        <button data-act="radio">Radio settings…</button>
-        <button data-act="refresh">Reload contacts and channels</button>
+        <button data-act="advert-zero" class="radio-only">Send advert (zero hop)</button>
+        <button data-act="advert-flood" class="radio-only">Send advert (flood)</button>
+        <button data-act="add-contact" class="radio-only">Add contact…</button>
+        <button data-act="channels" class="radio-only">Channels…</button>
+        <button data-act="radio" class="radio-only">Radio settings…</button>
+        <button data-act="refresh" class="radio-only">Reload contacts and channels</button>
         <button data-act="settings">Sounds and notifications…</button>
-        <button data-act="disconnect">Disconnect</button>
+        <button data-act="backup">Backup and restore…</button>
+        <button data-act="disconnect" class="radio-only">Disconnect</button>
       </div>
     </div>
     <div class="tabs" role="tablist">
@@ -119,7 +121,8 @@
         <li>Repeater neighbours, two-way link quality and command line</li>
         <li>Radio settings and channels</li>
       </ul>
-      <p class="muted small">Desktop Chrome or Edge. Messages are kept in this browser, per radio.
+      <p class="muted small">Desktop Chrome or Edge. Messages are kept in this browser, per radio;
+        ⋯ → Backup and restore moves them to another browser.
         <a href="https://github.com/thatSFguy/meshcore-extras/blob/main/guides/web-chat.md">Guide</a></p>
     </div>
     <div class="node-view" id="node-view" hidden></div>
@@ -194,6 +197,25 @@
     <div id="contact-preview"></div>
     <p class="small" id="contact-status" role="status"></p>
     <div class="actions"><button type="submit" class="primary" id="contact-go" disabled>Add to radio</button></div>
+  </form>
+</dialog>
+
+<dialog class="settings" id="backup-dialog">
+  <form method="dialog">
+    <div class="settings-head"><h2>Backup and restore</h2><button class="icon-btn" aria-label="Close">✕</button></div>
+    <p class="muted small">Everything this page keeps in the browser, in one file, to move to another browser or
+      computer: messages, contacts, channels, neighbour tables, links heard, sign-ins, mutes and settings,
+      for every radio used here. No radio needs to be connected.</p>
+    <h3>Back up</h3>
+    <p class="small warn-text">The file includes saved room and repeater passwords and private channel keys:
+      keep it as safe as the radio itself.</p>
+    <div class="actions"><button type="button" class="primary" id="backup-save">Download backup</button></div>
+    <h3>Restore</h3>
+    <p class="muted small">Messages and neighbour tables are added to what's here (nothing already here is lost);
+      the file's settings, contacts and sign-ins replace this browser's. The page reloads afterwards.</p>
+    <div class="field"><label for="backup-file">Backup file</label><input type="file" id="backup-file" accept=".json,application/json"></div>
+    <p class="small" id="backup-status" role="status"></p>
+    <div class="actions"><button type="button" id="backup-restore" disabled>Restore</button></div>
   </form>
 </dialog>
 

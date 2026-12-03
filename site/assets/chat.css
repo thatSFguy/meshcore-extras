@@ -245,3 +245,6 @@ dialog.settings::backdrop { background: rgb(0 0 0 / 0.35); }
 #contact-preview .kv { margin: 10px 0 4px; }
 #contact-preview .kv dd { word-break: break-all; }
 .bubble a.mc-link { word-break: break-all; }
+
+.warn-text { color: var(--warn); }
+#backup-dialog input[type="file"] { width: 100%; }

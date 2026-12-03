@@ -31,6 +31,16 @@ had open. All of it is readable with no radio connected. The page asks the
 browser to keep this data rather than clear it to save space. Clearing the
 site's data in the browser deletes it.
 
+**Backup and restore** (⋯ menu, with or without a radio connected) moves all
+of it to another browser or computer. **Download backup** saves one `.json`
+file with everything above, for every radio used in this browser, plus the
+neighbour tables. It includes saved passwords and private channel keys, so
+keep it safe. **Restore** shows what a file holds before writing anything,
+then adds its messages and neighbour tables to what's already here (a message
+already present isn't added twice; of two copies of a table, the newer is
+kept). Its settings, contacts, sign-ins and mutes replace this browser's.
+The page reloads afterwards.
+
 ## What it does
 
 - Channels and direct messages from the radio's contacts, with unread counts.
