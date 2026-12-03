@@ -9,7 +9,7 @@ export const hasBluetooth = typeof navigator !== "undefined" && "bluetooth" in n
 const CMD = {
   APP_START: 1, SEND_TXT_MSG: 2, SEND_CHANNEL_TXT_MSG: 3, GET_CONTACTS: 4, GET_DEVICE_TIME: 5,
   SET_DEVICE_TIME: 6, SEND_SELF_ADVERT: 7, SET_ADVERT_NAME: 8, SYNC_NEXT_MESSAGE: 10, SET_RADIO_PARAMS: 11,
-  SET_RADIO_TX_POWER: 12, RESET_PATH: 13, SET_ADVERT_LATLON: 14, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
+  SET_RADIO_TX_POWER: 12, RESET_PATH: 13, SET_ADVERT_LATLON: 14, REMOVE_CONTACT: 15, REBOOT: 19, DEVICE_QUERY: 22, SEND_LOGIN: 26,
   SET_OTHER_PARAMS: 38, SET_PATH_HASH_MODE: 61,
   LOGOUT: 29, GET_CHANNEL: 31, SET_CHANNEL: 32, SEND_BINARY_REQ: 50,
 };
@@ -309,6 +309,8 @@ export class Companion {
   // PUSH LOGIN_SUCCESS / LOGIN_FAIL, or never (a room drops a wrong password
   // when it doesn't allow read-only guests). Returns { timeoutMs }.
   async sendLogin(pubKeyHex, password) {
+    // MeshCore keeps 15 bytes of a password (CommonCLI's password[16]) and
+    // its companion sends at most 15, so a longer one is its first 15.
     const pw = enc.encode(password).subarray(0, 15);
     const f = new Uint8Array(33 + pw.length);
     f[0] = CMD.SEND_LOGIN;
@@ -355,6 +357,18 @@ export class Companion {
     f[0] = CMD.RESET_PATH;
     f.set(unhex(pubKeyHex), 1);
     return this._ok(f, "Reset route");
+  }
+
+  // Deletes a contact from the radio. Resolves true when deleted, false when
+  // the radio didn't have it.
+  async removeContact(pubKeyHex) {
+    const f = new Uint8Array(33);
+    f[0] = CMD.REMOVE_CONTACT;
+    f.set(unhex(pubKeyHex), 1);
+    const r = await this.request(f);
+    if (r[0] === RESP.OK) return true;
+    if (r[0] === RESP.ERR) return false;
+    throw new Error("Delete: the radio refused it");
   }
 
   async logout(pubKeyHex) {
