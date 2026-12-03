@@ -23,6 +23,9 @@ Bluetooth needs a click on **Bluetooth** again, unless the browser supports
 reconnecting to known devices. **⋯ → Disconnect** stops all of this until
 you connect again.
 
+While a radio is connected, leaving or reloading the page (a stray click on a
+link, closing the tab) asks first, since it drops the link.
+
 **What's kept in the browser** (per radio, so two radios never mix):
 messages with their reactions, delivery state and heard repeats; contacts,
 repeaters, rooms and channels as last read from the radio; room sign-ins;

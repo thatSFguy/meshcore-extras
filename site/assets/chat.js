@@ -2430,7 +2430,7 @@ async function restoreBackup() {
     });
     status.className = "small";
     status.textContent = `Restored ${add.length} messages. Reloading…`;
-    setTimeout(() => location.reload(), 800);
+    setTimeout(() => { leaving = true; location.reload(); }, 800);
   } catch (e) {
     status.className = "small err-text";
     status.textContent = `Restore failed: ${e.message || e}` + (e?.name === "QuotaExceededError" ? " (the browser is out of storage space)" : "");
@@ -2441,6 +2441,15 @@ async function restoreBackup() {
 $("#backup-save").addEventListener("click", () => saveBackup().catch((e) => toast(`Backup failed: ${e.message || e}`)));
 $("#backup-file").addEventListener("change", checkBackupFile);
 $("#backup-restore").addEventListener("click", restoreBackup);
+
+// Leaving the page drops the radio link, and Bluetooth then needs a click (and
+// the device picker) to come back: ask first while connected.
+let leaving = false;   // a reload we start ourselves
+addEventListener("beforeunload", (e) => {
+  if (!comp.connected || leaving) return;
+  e.preventDefault();
+  e.returnValue = "";   // older Chrome needs this to show the prompt
+});
 
 // ---------------------------------------------------------------- start
 
